@@ -9,3 +9,5 @@ __pycache__/
 boundaries-source.geojson
 *.csv
 travel-preview.png
+answer-pc.png
+answer-mobile.png

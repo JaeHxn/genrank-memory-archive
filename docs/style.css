@@ -72,6 +72,17 @@ main>section{background:var(--card);border:1px solid var(--line);border-radius:1
 .value{font-size:32px;font-weight:800;line-height:1.2;color:var(--green);font-variant-numeric:tabular-nums}
 .primary{background:var(--green);color:#fff;border-color:var(--green);font-weight:700;width:100%;margin-top:4px}
 .primary:hover,#play:hover{background:#345c4b}
+.answer{border-left:4px solid var(--green);background:#fff;padding:10px 12px;margin:10px 0}
+.answer h3{margin:0 0 4px;font-size:17px}
+.answer .lead{font-weight:700;margin:0 0 8px}
+.answer ul{list-style:none;margin:0;padding:0;font-size:14px}
+.answer li{border-top:1px solid var(--line);padding:7px 0}
+.answer li p{margin:2px 0}
+.answer li>b{font-size:13px;color:var(--soft)}
+.answer .guess>b{color:#8a3d12}
+.answer .meta{font-size:13px;color:var(--soft)}
+/* 세 줄 높이를 미리 잡아, 날짜를 끄는 동안 아래 슬라이더가 움직이지 않게 한다 */
+.brief{display:none;min-height:4.65em;margin:4px 0 8px;font-size:15px;font-weight:700}
 .why{border:1px solid var(--line);border-top:0;border-radius:0 0 8px 8px;padding:2px 12px 12px;font-size:15px;background:#fff}
 .why ul{margin:6px 0;padding-left:18px}
 .why li{margin:6px 0}
@@ -114,6 +125,7 @@ footer h2{color:var(--ink)}
   main>section{padding:10px}
   #map{height:min(96vw,56vh)}
   .zoom{margin-left:0}
+  .brief{display:block}
   .time{flex-wrap:wrap;gap:4px 10px}
   .track{order:-1;flex-basis:100%}
   .speed{margin-left:auto}

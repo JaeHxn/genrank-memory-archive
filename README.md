@@ -6,16 +6,28 @@
 - [기술 설계서](docs/TECHNICAL_DESIGN.md)
 
 ## 정적 웹 빌드 (GitHub Pages `/docs`)
-키와 네트워크 없이 `visitors.sqlite3`, `regions.json`, `genrank-snapshot.json`만 읽어 `docs/`를 만든다. 화면 원본은 `static/`이며 `docs/`의 결과 파일은 직접 고치지 않는다. SQLite는 공개하지 않고 집계 `visitors-YYYY.json.gz`만 내보낸다.
+키와 네트워크 없이 `visitors.sqlite3`, `regions.json`, `events.json`, `genrank-snapshot.json`만 읽어 `docs/`를 만든다. 화면 원본은 `static/`이며 `docs/`의 결과 파일은 직접 고치지 않는다. SQLite는 공개하지 않고 집계 `visitors-YYYY.json.gz`만 내보낸다.
 
 ```
 python build_static.py --expect-days 560 --expect-rows 130520
 python -m unittest -v
-node --test test_core.js
+node --test test_core.js test_page.js
 python browser_static.py msedge
 ```
 
+`test_page.js`는 빌드된 `docs/`를 최소 DOM으로 실행하므로 빌드 뒤에 돌린다.
+
 `browser_static.py`만 Playwright가 필요하다. 미리보기: `python -m http.server 8080 --directory docs`. 공개 주소가 다르면 빌드에 `--site-url https://…/`를 준다. 2027년은 2025·2026년 같은 시기 ±7일의 같은 요일 평균이며 예보가 아니다.
+
+## 왜 많았나, 왜 적었나 (v2)
+지역이나 날짜를 고르면 그날 방문이 평소보다 많았는지 적었는지와 확인된 근거를 바로 보여 준다. 네 가지를 나눠 적는다.
+
+- 계산한 값: 앞뒤 42일 같은 요일의 중간값과 비교한 비율. 선택일과 그 지역의 알려진 행사일은 빼고, 3일 미만이면 계산하지 않는다. 차이가 10% 미만이면 비슷한 날이다.
+- 확인된 일정: `events.json`에 출처와 함께 적은 행사 기간. 공공기관 자료와 언론 보도를 구분한다.
+- 추정: 많았던 날이 행사 기간이면 "이유였을 수 있다"까지만 말한다. 종료 1~7일 뒤에 적었으면 행사 중 같은 요일과의 차이를 보여 주되 종료를 원인으로 단정하지 않는다. 맞는 행사가 없으면 이유를 모른다고 답한다.
+- GenRank AI 추천: 행사 이름이 완전히 같은 항목만 조사 주차, 모델 수, 원문 링크와 함께 붙인다. 방문일보다 나중의 조사이므로 원인의 증거가 아니다.
+
+`events.json`은 5건만 검토한 부분 목록이다. 행사를 더하려면 지역 코드, 이름, 시작·종료일, 설명, https 출처(`official` 또는 `news`), 이름을 찾을 GenRank 주제(`genrankTopics`)를 적고 다시 빌드한다. 형식이 틀리면 빌드가 멈춘다.
 
 ## 실행 (기존 Python 개발 웹)
 Python 3.10+ (표준 라이브러리만 사용), `python app.py` → http://127.0.0.1:8000/
@@ -47,3 +59,9 @@ GenRank 실제 5개 질문을 공식 API로 확인했고 2026-12-27 주차의 �
 - Python 10개, Node 6개 통과. 클라우드의 로컬 Chromium 실행 파일이 없고 Playwright 공식 다운로드가 403을 반환해 자동 브라우저 테스트는 이 환경에서 미완료; 배포 후 브라우저 수동 검증 별도.
 - 미래 참고값은 과거 동일 시기/요일 자료 평균이며 실제 관측/예보가 아니다. 미수집일은 0이 아닌 회색.
 - 배포는 GitHub Pages main /docs, URL 및 실제 공개 상태는 배포 후 확인. 공모전 제출은 별도.
+
+## v2 검증 (2026-12-30)
+
+- 560일/130,520행으로 빌드. Python 12개, Node 17개 통과. 배포 자료로 계산한 값: 진해 2025-04-06 +124.4%, 진주 2025-10-06 +277.8%, 화천 2026-01-31 +222.0%, 화천 2026-02-02 -24.7%.
+- `test_page.js`는 빌드된 화면 코드를 최소 DOM으로 실행한 결과다. 이 환경에는 실행할 수 있는 브라우저가 없어 `browser_static.py`(배치, 모바일, 터치)는 돌리지 못했다. 배포 전에 PC에서 실행해야 한다.
+- 행사 출처 주소는 의뢰받은 목록을 옮긴 것이며 이 작업 중에 다시 열어 보지 않았다.

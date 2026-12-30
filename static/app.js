@@ -2,7 +2,7 @@
 (() => {
   const C = Core, $ = id => document.getElementById(id);
   const boot = JSON.parse($('boot').textContent);
-  const { years, planYear, files, breaks } = boot;
+  const { years, planYear, files, breaks, events } = boot;
   const allYears = [...years, planYear];
   const paths = [...document.querySelectorAll('#map path')];
   const codes = paths.map(p => p.id.slice(1));
@@ -156,8 +156,87 @@
       : c.plan ? `${C.level(c.pct)} · 과거 ${c.n}일 평균 ${pctText(c.pct)}`
       : `${C.level(c.pct)} · 이 지역 ${y}년 확보 ${c.n}일 중 ${pctText(c.pct)}`;
     $('naver').href = 'https://map.naver.com/p/search/' + encodeURIComponent(names[region]);
+    renderAnswer();
     if (!$('why-panel').hidden) renderWhy();
     renderHeat(); renderCompare();
+  }
+
+  // ---------- 왜 많았나/적었나 ----------
+  // 연초·연말은 비교 기간이 해를 넘으므로 이웃 연도 파일까지 받은 뒤에 계산한다.
+  const missingYears = d => [...new Set([-42, 0, 42].map(k => C.yearOf(C.addDays(d, k))))].filter(y => files[y] && !store[y]);
+  const signed = n => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
+  const link = (text, href) => el('a', text, { href, target: '_blank', rel: 'noopener' });
+  function part(kind, label, ...body) {
+    const li = el('li', null, { class: kind });
+    li.append(el('b', label), ...body.map(b => typeof b === 'string' ? el('p', b) : b));
+    return li;
+  }
+  function eventPart(e) {
+    const src = el('p', '출처: ');
+    e.sources.forEach((s, i) => src.append(i ? ', ' : '', link(s.label, s.url), ` (${s.type === 'official' ? '공공기관' : '언론'})`));
+    return part('fact', '확인된 일정', `${e.name}, ${C.label(e.start)} ~ ${C.label(e.end)}. ${e.about}.`, src,
+      ...e.sources.filter(s => s.note).map(s => el('p', s.note, { class: 'meta' })));
+  }
+  function aiPart(e) {
+    if (!e.genrank.length) return part('later', 'GenRank AI 추천', `검토한 질문의 저장된 GenRank 답변에서 ‘${e.name}’와 정확히 같은 이름은 미확인입니다.`);
+    return part('later', `GenRank AI 추천 (${e.genrank[0].week} 주차 조사)`, ...e.genrank.map(g => {
+      const p = el('p', `“${g.question}”에 AI ${g.models.length}종이 ‘${g.name}’ 언급: ${g.models.join(', ')} · ${g.week} 주차. `);
+      p.append(link('GenRank 원문 답변', g.source));
+      return p;
+    }), el('p', 'GenRank에서 수집한 별도 주차의 AI 추천이며, 그날 방문이 늘거나 준 이유를 증명하지 않습니다.', { class: 'meta' }));
+  }
+  function regionAIPart() {
+    if (!ai) return part('later', 'GenRank AI 지역 맥락', aiFailed ? 'GenRank 자료를 불러오지 못했습니다.' : 'GenRank 자료 확인 중입니다.');
+    const hits = [];
+    for (const t of Object.values(ai)) for (const e of t.entities) if (e.code === region && e.match === 'unit') hits.push([t, e]);
+    if (!hits.length) return part('later', 'GenRank AI 지역 맥락', '저장된 질문에서 이 시군구와 정확히 연결되는 추천은 미확인입니다.');
+    const refs = hits.sort((a, b) => b[1].models.length - a[1].models.length).slice(0, 3).map(([t, e]) => {
+      const p = el('p', `“${t.question}”에서 ‘${e.name}’를 AI ${e.models.length}종이 언급 · ${t.week} 주차. `);
+      p.append(link('GenRank 원문 답변', t.source));
+      return p;
+    });
+    return part('later', 'GenRank AI 지역 맥락 (일자별 원인 미확인)', ...refs,
+      el('p', '이 답변은 장소에 대한 추천 맥락입니다. GenRank 읽기 API에서 해당 날짜의 증감 원인을 새로 질문할 수 없으며, 실제 방문 이유를 증명하지 않습니다.', { class: 'meta' }));
+  }
+  function renderAnswer() {
+    const waiting = isPlan(day) ? [] : missingYears(day), items = [];
+    let title = '왜 많았나, 왜 적었나', lead, brief = null;
+    if (waiting.length) {
+      lead = waiting.some(y => failed.has(y)) ? '비교할 자료를 불러오지 못해 이유를 설명할 수 없습니다. 새로고침해 주세요.' : '비교할 자료를 불러오는 중입니다.';
+    } else {
+      const x = C.explain(store, day, region, events, years), w = `${C.WEEK[C.weekday(day)]}요일`;
+      const known = x.after ? [x.after.event] : x.during, on = x.during.map(e => `‘${e.name}’`).join(', ');
+      if (x.status === 'plan') lead = '아직 방문 결과가 없는 날짜라 많거나 적었던 이유도 없습니다. 위 수치는 과거 평균 참고값입니다.';
+      else if (x.status === 'missing') lead = '이 날짜의 방문자 자료가 없어 많았는지 적었는지 알 수 없습니다. 0명이라는 뜻이 아닙니다.';
+      else if (x.status === 'zerobase') lead = `추정 방문자는 ${num(x.value)}명, 비교 ${x.n}일 중간값은 0명입니다. 기준값이 0이라 증감률을 계산할 수 없습니다.`;
+      else if (x.status === 'nobase') lead = `추정 방문자는 ${num(x.value)}명이지만, 비교할 같은 요일 자료가 ${x.n}일뿐이라 평소보다 많았는지 판단하지 않았습니다.`;
+      else {
+        const more = `평소 ${w}보다 ${Math.round(Math.abs(x.diff))}% ${x.diff > 0 ? '많았습니다' : '적었습니다'}.`;
+        title = { high: '왜 많았나?', low: '왜 적었나?', similar: '평소와 비슷한 날' }[x.dir];
+        items.push(part('stat', '계산한 값', `추정 방문자 ${num(x.value)}명. 앞뒤 6주 ${w} ${x.n}일의 중간값 ${num(x.median)}명과 비교해 ${signed(x.diff)}입니다. 이 지역의 알려진 행사일은 비교에서 뺐습니다.`, link('한국관광공사 방문자 데이터 출처', 'https://www.data.go.kr/data/15101972/openapi.do')));
+        if (x.reason === 'similar') lead = `평소 ${w}과 비슷했습니다(${signed(x.diff)}).${on ? ` ${on} 기간이었습니다.` : ''}`;
+        else if (x.reason === 'event') lead = `${more} ${on} 기간이었고, 이 행사가 이유였을 수 있습니다.`;
+        else if (x.reason === 'after') {
+          const { event, days, ref } = x.after;
+          brief = `${more} ‘${event.name}’ 종료 ${days}일 뒤입니다.`;
+          lead = `${brief} 행사가 끝난 것이 이유인지는 확인되지 않았습니다.`;
+          if (ref) items.push(part('stat', '행사 중 같은 요일과 비교', `${C.label(ref.date)} ${num(ref.value)}명, 이날 ${num(x.value)}명으로 ${signed(ref.diff)} 차이입니다.`));
+        } else {
+          lead = `${more} 정확한 이유는 알 수 없습니다.`;
+          items.push(part('guess', '이유', on ? `${on} 기간이었지만 방문은 평소보다 적었습니다. 적었던 이유를 보여 주는 자료는 없습니다.`
+            : '검토한 행사 목록에 이 날짜와 맞는 행사가 없습니다. 날씨, 단풍, 연휴는 근거 자료가 없어 추측하지 않습니다.'));
+        }
+      }
+      items.push(...known.map(eventPart));
+      if (x.reason === 'event') items.push(part('guess', '추정', '행사 기간과 방문 증가가 겹칩니다. 방문 자료에는 방문 목적이 없어 행사 때문이라고 확정할 수 없고, 다른 이유가 함께 있었을 수도 있습니다.'));
+      items.push(...known.map(aiPart));
+      if (!known.length && ['ok', 'nobase', 'zerobase'].includes(x.status)) items.push(regionAIPart());
+    }
+    const out = [el('h3', title), el('p', lead, { class: 'lead' })];
+    if (items.length) { const ul = el('ul'); ul.append(...items); out.push(ul); }
+    out.push(el('p', `행사 목록은 ${events.length}건만 검토한 일부입니다. 목록에 없다고 행사가 없었다는 뜻은 아닙니다.`, { class: 'meta' }));
+    $('answer').replaceChildren(...out);
+    $('brief').textContent = `${names[region]}: ${brief || lead}`;
   }
 
   // ---------- 왜 이 색? ----------
@@ -355,7 +434,7 @@
   map.addEventListener('pointerover', e => { const p = e.target.closest('path'); if (p) { hoverCode = p.id.slice(1); renderHover(); } });
   map.addEventListener('pointerleave', () => { hoverCode = null; renderHover(); });
   map.addEventListener('focusin', e => { const p = e.target.closest('path'); if (p) { hoverCode = p.id.slice(1); renderHover(); } });
-  $('detail-jump').addEventListener('click', () => { if ($('why-panel').hidden) $('why').click(); $('detail').scrollIntoView({block:'start'}); $('detail').focus({preventScroll:true}); });
+  $('detail-jump').addEventListener('click', () => { $('detail').scrollIntoView({block:'start'}); $('detail').focus({preventScroll:true}); });
   function focusPath(p) { for (const q of paths) q.setAttribute('tabindex', q === p ? 0 : -1); p.focus({ preventScroll: true }); }
   map.addEventListener('keydown', e => {
     const p = e.target.closest('path'); if (!p) return;

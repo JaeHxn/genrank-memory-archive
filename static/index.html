@@ -42,7 +42,8 @@
   </div>
   <div class="day"><strong id="day-label">{{DAY_LABEL}}</strong><span id="kind"></span></div>
   <svg id="map" viewBox="{{VIEWBOX}}" role="group" aria-label="시군구 지도. 화살표로 이동하고 Enter로 선택합니다.">{{PATHS}}</svg>
-  <div class="map-detail-bar"><p id="hover" class="hover" aria-hidden="true">지역을 누르면 선택됩니다</p><button type="button" id="detail-jump">선택 지역 · 왜 이 색?</button></div>
+  <div class="map-detail-bar"><p id="hover" class="hover" aria-hidden="true">지역을 누르면 선택됩니다</p><button type="button" id="detail-jump">이유와 근거 보기</button></div>
+  <p id="brief" class="brief"></p>
   <div class="time">
     <button type="button" id="play" aria-pressed="false">▶ 재생</button>
     <div class="track">
@@ -60,6 +61,7 @@
   <h2 id="name">{{REGION}}</h2>
   <p id="value" class="value">{{VALUE}}</p>
   <p id="level" class="level">{{LEVEL}}</p>
+  <div id="answer" class="answer">{{ANSWER}}</div>
   <button type="button" id="why" class="primary" aria-expanded="false" aria-controls="why-panel">왜 이 색?</button>
   <div id="why-panel" class="why" hidden>
     <h3>방문 자료로 정한 색</h3>
@@ -103,7 +105,8 @@
   <p><b>방문자.</b> <a href="https://www.data.go.kr/data/15101972/openapi.do">한국관광공사 지역별 방문자 수</a>의 이동통신 기반 외지인 추정값입니다. 실시간 인파나 관광객 실측이 아니며, 같은 사람이 여러 지역과 날짜에 잡힐 수 있어 더하지 않습니다. 탑재 범위: {{COVERAGE}}</p>
   <p><b>온도.</b> 같은 지역의 같은 해 확보일(30일 이상)끼리 비교한 백분위입니다. 회색은 미확인이며 0명이 아닙니다. 2026년 7월부터는 지도와 연결되는 시군구 수가 줄어듭니다. 행정구역 개편의 영향일 수 있으나 원인은 확인하지 않았습니다.</p>
   <p><b>2027년.</b> 2025·2026년의 같은 시기 ±7일 중 같은 요일을 평균한 참고값입니다. 실측이나 예보가 아니며, 명절·행사 이동은 반영하지 않습니다.</p>
-  <p><b>AI 추천.</b> 출처: <a href="https://www.genrank.com/ko-kr/q/cities-best-general">GenRank.com</a>, {{AI_WEEK}} 주차 저장본입니다. 언급한 AI 수는 공식 순위나 방문자 수가 아닙니다. 공식 행사 일정은 연동하지 않았으니 축제 날짜는 주최 측에서 확인하세요.</p>
+  <p><b>AI 추천.</b> 출처: <a href="https://www.genrank.com/ko-kr/q/cities-best-general">GenRank.com</a>, {{AI_WEEK}} 주차 저장본입니다. 언급한 AI 수는 공식 순위나 방문자 수가 아닙니다. 조사 주차의 답변이므로 그 전 방문이 늘거나 준 이유를 증명하지 않습니다.</p>
+  <p><b>왜 많았나, 왜 적었나.</b> 선택일을 앞뒤 42일의 같은 요일 중간값과 비교합니다. 선택일과 그 지역의 알려진 행사일은 빼고, 3일 이상 있을 때만 계산합니다. 차이가 10% 미만이면 비슷한 날로 봅니다. 행사 일정은 출처를 검토한 <a href="events.json">{{EVENT_COUNT}}건</a>뿐인 일부 목록이며 전국 행사 일정이 아닙니다. 앞으로 열릴 축제 날짜는 주최 측에서 확인하세요.</p>
   <p><b>지도.</b> 국가공간정보포털 V-World(2023-07-29) 경계를 <a href="https://github.com/KnellBalm/kr-admin-geojson">KnellBalm/kr-admin-geojson</a>이 가공한 자료를 단순화했습니다. 현재 행정구역과 다를 수 있습니다.</p>
 </footer>
 <script id="boot" type="application/json">{{BOOT}}</script>

@@ -89,6 +89,8 @@ class StaticBuild(unittest.TestCase):
         self.assertEqual(len(days), 40)
         self.assertNotIn("11110", days["2026-01-01"])  # 없는 지역을 0으로 채우지 않는다
         self.assertEqual((out / "KEEP.md").read_text(encoding="utf-8"), "보존")
+        self.assertEqual(boot["events"], json.loads((out / "events.json").read_text(encoding="utf-8"))["events"])
+        self.assertEqual(len(boot["events"]), 5)
         self.assertFalse(list(out.glob("*.sqlite3")))
         image = (out / "og.png").read_bytes()
         self.assertEqual(struct.unpack(">II", image[16:24]), (1200, 630))
@@ -112,6 +114,45 @@ class StaticBuild(unittest.TestCase):
                 self.assertIsNone(re.search(r"serviceKey|API_KEY|[A-Z]:\\\\?Users|/home/|/workspace/", body), f.name)
         print(f'기본 날짜 {m["defaultDate"]}, 규모 구간 {m["breaks"]}, 합계 {total:,} B',
               {f.name: f.stat().st_size for f in sorted(out.iterdir())})
+
+    def test_events_are_validated_and_joined_by_exact_name(self):
+        regions = b.load_regions()
+        ai = b.build_ai(json.loads((HERE / "genrank-snapshot.json").read_text(encoding="utf-8")), regions)
+        doc = json.loads((HERE / "events.json").read_text(encoding="utf-8"))
+        events = b.load_events(regions, ai)["events"]
+        self.assertEqual({e["name"]: {g["topic"]: len(g["models"]) for g in e["genrank"]} for e in events},
+                         {"진해군항제": {"spring": 5, "events": 1}, "진주 남강유등축제": {"events": 2},
+                          "보령 머드축제": {"events": 2}, "화천 산천어축제": {"events": 3}, "함평나비대축제": {}})
+        for e in events:
+            for g in e["genrank"]:
+                self.assertEqual((g["name"], g["week"], g["source"]), (e["name"], "2026-12-27", ai[g["topic"]]["source"]))
+
+        path = self.dir / "events.json"
+
+        def load(**change):
+            path.write_text(json.dumps({**doc, "events": [{**doc["events"][1], **change}]}), encoding="utf-8")
+            return b.load_events(regions, ai, path)["events"]
+
+        self.assertEqual(load(name="남강유등축제")[0]["genrank"], [])  # 비슷한 이름은 붙이지 않는다
+        source = doc["events"][1]["sources"][0]
+        for bad in ({"code": "99999"}, {"code": "47130"}, {"start": "2025-10-20"}, {"about": " "}, {"sources": []},
+                    {"sources": [{**source, "url": "http://example.com"}]}, {"sources": [{**source, "type": "blog"}]},
+                    {"genrankTopics": ["none"]}):
+            with self.assertRaises(b.BuildError, msg=bad):
+                load(**bad)
+        with self.assertRaises(ValueError):
+            load(end="2025-13-01")
+        path.write_text(json.dumps({**doc, "events": [doc["events"][0]] * 2}), encoding="utf-8")
+        with self.assertRaises(b.BuildError):
+            b.load_events(regions, ai, path)
+
+    def test_first_answer_never_invents(self):
+        event = [{"code": "47130", "name": "시험 행사", "start": "2026-02-05", "end": "2026-02-05"}]
+        data = {2026: b.aggregate(self.rows(40))}
+        self.assertIn("자료가 없어", b.first_answer(data, "2026-06-01", "47130", []))
+        self.assertIn("판단하지 않았습니다", b.first_answer({2026: b.aggregate(self.rows(15))}, "2026-01-01", "47130", []))
+        self.assertIn("맞는 행사가 없습니다", b.first_answer(data, "2026-02-05", "47130", []))
+        self.assertIn("시험 행사", b.first_answer(data, "2026-02-05", "47130", event))
 
     def test_app_ids_exist_in_template(self):
         template = (HERE / "static" / "index.html").read_text(encoding="utf-8")

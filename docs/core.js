@@ -97,6 +97,53 @@
     return best;
   }
 
-  const Core = { LEVELS, WEEK, parse, iso, addDays, yearOf, daysInYear, dayIndex, fromIndex, weekday, inYear, label, shade, level, absStep, planDates, planCell, isPlan, cell, snapshot, rank, lastYear, quieter };
+  // ---------- 왜 많았나/적었나 ----------
+  const WINDOW = 42, MIN_SAMPLES = 3, SIMILAR = 10, AFTER = 7;
+  function eventsOn(events, d, code) { return events.filter(e => e.code === code && e.start <= d && d <= e.end); }
+  function median(a) { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+  // 앞뒤 42일의 같은 요일. 선택일과 그 지역의 알려진 행사일은 뺀다.
+  function baselineDates(d, code, events) {
+    const out = [];
+    for (let k = -WINDOW; k <= WINDOW; k += 7) { const x = addDays(d, k); if (k && !eventsOn(events, x, code).length) out.push(x); }
+    return out;
+  }
+  function baseline(store, d, code, events) {
+    const samples = [];
+    for (const x of baselineDates(d, code, events)) { const c = raw(store, x, code); if (c) samples.push(c[0]); }
+    return { median: samples.length >= MIN_SAMPLES ? median(samples) : null, n: samples.length };
+  }
+  // 종료 1~7일 뒤라면, 행사 중 가장 늦은 같은 요일(자료가 있는 날)과 비교한다.
+  function afterEvent(store, d, code, events) {
+    const now = raw(store, d, code);
+    const ended = events.filter(e => e.code === code && e.end < d && d <= addDays(e.end, AFTER)).sort((a, b) => a.end < b.end ? 1 : -1)[0];
+    if (!ended || !now) return null;
+    let ref = null;
+    for (let x = addDays(d, -7); x >= ended.start && !ref; x = addDays(x, -7)) {
+      const c = raw(store, x, code);
+      if (c && c[0] > 0) ref = { date: x, value: c[0], diff: (now[0] / c[0] - 1) * 100 };
+    }
+    return { event: ended, days: Math.round((parse(d) - parse(ended.end)) / DAY), ref };
+  }
+  /* status: plan(아직 오지 않은 계획 연도) / missing(자료 없음) / nobase(비교 표본 부족) / ok
+     reason: event(많았고 행사 중, 가능성만) / after(적었고 행사 직후, 원인 단정 안 함) / unknown / similar / null */
+  function explain(store, d, code, events, years) {
+    const out = { status: 'ok', value: null, median: null, n: 0, diff: null, dir: null, during: [], after: null, reason: null };
+    if (isPlan(d, years)) return { ...out, status: 'plan' };
+    out.during = eventsOn(events, d, code);
+    const now = raw(store, d, code);
+    if (!now) return { ...out, status: 'missing' };
+    const b = baseline(store, d, code, events);
+    out.value = now[0]; out.n = b.n;
+    if (b.median === null) return { ...out, status: 'nobase' };
+    if (b.median === 0) return { ...out, median: 0, status: 'zerobase' };
+    out.median = b.median;
+    out.diff = (now[0] / b.median - 1) * 100;
+    out.dir = Math.abs(out.diff) < SIMILAR ? 'similar' : out.diff > 0 ? 'high' : 'low';
+    if (out.dir === 'low' && !out.during.length) out.after = afterEvent(store, d, code, events);
+    out.reason = out.dir === 'similar' ? 'similar' : out.dir === 'high' && out.during.length ? 'event' : out.after ? 'after' : 'unknown';
+    return out;
+  }
+
+  const Core = { eventsOn, median, baselineDates, baseline, afterEvent, explain, LEVELS, WEEK, parse, iso, addDays, yearOf, daysInYear, dayIndex, fromIndex, weekday, inYear, label, shade, level, absStep, planDates, planCell, isPlan, cell, snapshot, rank, lastYear, quieter };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core; else root.Core = Core;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

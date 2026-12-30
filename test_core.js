@@ -62,3 +62,75 @@ test('전년 비교와 더 여유로운 날', () => {
   assert.equal(C.quieter(store, '2026-05-05', 'a', years).date, '2026-05-06');
   assert.equal(C.quieter(store, '2026-05-06', 'a', years), null);
 });
+
+// ---------- 왜 많았나/적었나 ----------
+const EV = [{ code: 'a', name: '시험 행사', start: '2026-03-02', end: '2026-03-15' }];
+function fill(f) {
+  const days = {};
+  for (let d = '2026-01-01'; d <= '2026-06-30'; d = C.addDays(d, 1)) days[d] = { a: [f(d), 50, 100], b: [f(d), 50, 100] };
+  return { 2026: days };
+}
+
+test('행사 기간은 시작일과 종료일을 포함하고 다른 지역에는 붙지 않는다', () => {
+  const on = (d, code = 'a') => C.eventsOn(EV, d, code).length;
+  assert.deepEqual([on('2026-03-01'), on('2026-03-02'), on('2026-03-15'), on('2026-03-16'), on('2026-03-10', 'b')], [0, 1, 1, 0, 0]);
+});
+
+test('기준값: 앞뒤 42일 같은 요일, 선택일·행사일 제외, 최소 3일', () => {
+  const dates = C.baselineDates('2026-03-11', 'a', EV);
+  assert.equal(dates.length, 11);  // 12일 중 행사 기간인 3월 4일 제외
+  assert.ok(!dates.includes('2026-03-11') && !dates.includes('2026-03-04'));
+  assert.deepEqual([dates[0], dates.at(-1)], ['2026-01-28', '2026-04-22']);
+  assert.ok(dates.every(d => C.weekday(d) === C.weekday('2026-03-11')));
+  assert.equal(C.median([4, 1, 3, 2]), 2.5);
+  const few = n => ({ 2026: Object.fromEntries(dates.slice(0, n).map((d, i) => [d, { a: [10 * (i + 1), null, n] }])) });
+  assert.deepEqual(C.baseline(few(2), '2026-03-11', 'a', EV), { median: null, n: 2 });
+  assert.deepEqual(C.baseline(few(3), '2026-03-11', 'a', EV), { median: 20, n: 3 });
+});
+
+test('많음, 적음, 비슷함과 근거 없는 원인 금지', () => {
+  const at = (v, code) => C.explain(fill(d => d === '2026-03-11' ? v : 100), '2026-03-11', code, EV, years);
+  const high = at(200, 'a'), low = at(50, 'a');
+  assert.deepEqual([high.dir, high.reason, high.diff], ['high', 'event', 100]);
+  assert.equal(at(200, 'b').reason, 'unknown');  // 다른 지역의 행사는 이유가 아니다
+  assert.deepEqual([low.dir, low.reason], ['low', 'unknown']);  // 행사 중인데 적으면 행사를 이유로 대지 않는다
+  assert.equal(at(105, 'a').reason, 'similar');
+  assert.equal(at(0, 'b').diff, -100);
+  const zero = C.explain(fill(d => d === '2026-03-11' ? 20 : 0), '2026-03-11', 'b', EV, years);
+  assert.deepEqual([zero.status, zero.median, zero.diff], ['zerobase', 0, null]);
+});
+
+test('행사 종료 1~7일 뒤에만 행사 중 같은 요일과 비교한다', () => {
+  const store = fill(d => d >= '2026-03-02' && d <= '2026-03-15' ? 400 : d > '2026-03-15' && d < '2026-03-26' ? 50 : 100);
+  const at = d => C.explain(store, d, 'a', EV, years);
+  const one = at('2026-03-16');
+  assert.deepEqual([one.reason, one.after.days, one.after.ref.date, one.after.ref.diff], ['after', 1, '2026-03-09', -87.5]);
+  assert.equal(at('2026-03-22').after.days, 7);
+  assert.deepEqual([at('2026-03-23').after, at('2026-03-23').reason], [null, 'unknown']);
+  const oneDay = [{ ...EV[0], start: '2026-03-15' }];  // 행사 중 같은 요일이 없으면 비교하지 않는다
+  assert.equal(C.explain(store, '2026-03-16', 'a', oneDay, years).after.ref, null);
+});
+
+test('없는 자료와 미래에는 결과를 만들지 않는다', () => {
+  const store = fill(() => 100);
+  for (const [d, status] of [['2026-12-31', 'missing'], ['2027-03-10', 'plan']]) {
+    const x = C.explain(store, d, 'a', EV, years);
+    assert.deepEqual([x.status, x.diff, x.dir, x.reason], [status, null, null, null]);
+  }
+  assert.equal(C.explain({ 2026: { '2026-03-11': { a: [9, null, 1] } } }, '2026-03-11', 'a', EV, years).status, 'nobase');
+});
+
+test('배포 자료 회귀: 진해, 진주, 화천', () => {
+  const fs = require('node:fs'), zlib = require('node:zlib'), path = require('node:path');
+  const store = {};
+  for (const y of years) store[y] = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(__dirname, 'docs', `visitors-${y}.json.gz`)))).days;
+  const { events } = JSON.parse(fs.readFileSync(path.join(__dirname, 'events.json'), 'utf8'));
+  for (const [code, d, value, median, diff, n, reason] of [
+    ['48129', '2025-04-06', 115010, 51250.5, 124.4, 11, 'event'],
+    ['48170', '2025-10-06', 207060, 54803, 277.8, 11, 'event'],
+    ['51790', '2026-01-31', 29802.5, 9254, 222, 7, 'event'],
+    ['51790', '2026-02-02', 5684, 7549.5, -24.7, 7, 'after']]) {
+    const x = C.explain(store, d, code, events, years);
+    assert.deepEqual([x.value, x.median, +x.diff.toFixed(1), x.n, x.reason], [value, median, diff, n, reason], d);
+  }
+});

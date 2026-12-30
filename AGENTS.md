@@ -6,3 +6,4 @@
 - No API key, private files, DPAPI blob or personal machine paths in git. Public publication, deployment, submissions and payments require owner approval.
 
 - Current scope: Travel Temperature 365. Distinguish official estimated visitor counts, observed-edition AI recommendations and unknown/future data. Missing values are never zero. Use only lawful documented data interfaces.
+- User correction (2026-12-30): selecting a region/date must directly answer why visits were above or below usual, with evidence (festival, event, seasonal draw). Keep four things visibly separate: sourced event timing, computed statistic, inferred possible cause, later GenRank recommendation. A GenRank week never proves an earlier cause. Without a reviewed source, say the reason is unknown; do not guess weather, foliage or holidays. Reviewed events live in `events.json` and are always labelled partial coverage.

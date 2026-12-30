@@ -1,0 +1,88 @@
+{
+  "reviewed": "2026-12-30",
+  "coverage": "partial",
+  "events": [
+    {
+      "code": "48129",
+      "name": "진해군항제",
+      "start": "2025-03-28",
+      "end": "2025-04-06",
+      "about": "벚꽃과 군항문화 축제",
+      "sources": [
+        {
+          "type": "official",
+          "label": "경상남도 빅데이터 분석 자료",
+          "url": "https://bigdata.gyeongnam.go.kr/board/view.gn?boardId=BBS_0000019&dataSid=25083&menuCd=DOM_000000110008000000&paging=ok&startPage=9",
+          "note": "행정동 7곳을 분석한 자료라 여기 표시한 진해구 전체 수치와 범위가 다릅니다."
+        }
+      ],
+      "genrankTopics": ["spring", "events"]
+    },
+    {
+      "code": "48170",
+      "name": "진주 남강유등축제",
+      "start": "2025-10-04",
+      "end": "2025-10-19",
+      "about": "남강 일원의 유등과 야경",
+      "sources": [
+        {
+          "type": "news",
+          "label": "진주 지역 언론의 행사 후 보도",
+          "url": "https://www.jinju.news/front/news/view.do?articleId=ARTICLE_00038789",
+          "note": "진주시 발표를 인용한 기사이며 시 공식 문서는 아닙니다."
+        }
+      ],
+      "genrankTopics": ["events"]
+    },
+    {
+      "code": "44180",
+      "name": "보령 머드축제",
+      "start": "2025-07-25",
+      "end": "2025-08-10",
+      "about": "대천해수욕장 머드 체험과 공연",
+      "sources": [
+        {
+          "type": "official",
+          "label": "보령시 행사 후 보도자료",
+          "url": "https://eminwon.brcn.go.kr/emwp/gov/mogaha/ntis/web/ofr/action/OfrAction.do?context=NTIS&countYn=Y&data_open_yn=1&initValue=Y&jndinm=OfrBcAdvNewsEJB&method=selectOfrNews&methodnm=selectOfrNewsMgt&news_epct_no=15182&subCheck=N"
+        }
+      ],
+      "genrankTopics": ["events"]
+    },
+    {
+      "code": "51790",
+      "name": "화천 산천어축제",
+      "start": "2026-01-10",
+      "end": "2026-02-01",
+      "about": "겨울 얼음낚시 축제",
+      "sources": [
+        {
+          "type": "official",
+          "label": "화천군 일정 발표",
+          "url": "https://www.ihc.go.kr/www/selectBbsNttView.do?bbsNo=11&integrDeptCode=&key=2338&nttNo=178379&pageIndex=26&searchCnd=all&searchCtgry=&searchKrwd="
+        },
+        {
+          "type": "official",
+          "label": "화천군 폐막 자료",
+          "url": "https://www.ihc.go.kr/photo/selectPhotoInfoWebView.do?ctgryNo=117&key=2117&pageUnit=48&photoInfoNo=10713"
+        }
+      ],
+      "genrankTopics": ["events"]
+    },
+    {
+      "code": "46860",
+      "name": "함평나비대축제",
+      "start": "2025-04-25",
+      "end": "2025-05-06",
+      "about": "나비 체험과 전시",
+      "sources": [
+        {
+          "type": "official",
+          "label": "함평군 공개 문서 PDF 126쪽",
+          "url": "https://www.hampyeong.go.kr/upload/finances/finances_2026/fre_202610_1.pdf#page=126"
+        }
+      ],
+      "genrankTopics": ["events", "spring"]
+    }
+  ]
+}

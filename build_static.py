@@ -1,9 +1,9 @@
-"""GitHub Pages 정적 빌드: static/ + regions.json + genrank-snapshot.json + visitors.sqlite3 -> docs/
+"""GitHub Pages 정적 빌드: static/ + regions.json + events.json + genrank-snapshot.json + visitors.sqlite3 -> docs/
 
 표준 라이브러리만 사용한다. 네트워크, 환경변수, API 키를 읽지 않는다.
 공개되는 것은 집계 JSON뿐이며 SQLite 원본은 복사하지 않는다. docs/*.md 는 건드리지 않는다.
 """
-import argparse, bisect, datetime as dt, gzip, html, json, math, re, sqlite3, sys
+import argparse, bisect, datetime as dt, gzip, html, json, math, re, sqlite3, statistics, sys
 from contextlib import closing
 from pathlib import Path
 
@@ -199,6 +199,80 @@ def build_ai(snapshot, regions):
     return topics
 
 
+# ---------- 행사 ----------
+def load_events(regions, ai, path=HERE / "events.json"):
+    """출처를 검토한 행사만 담은 부분 목록. 형식이 어긋나면 빌드를 중단한다.
+
+    GenRank는 이름이 완전히 같은 항목만 붙이고, 그 항목의 지역이 확인돼 있으면 지역도 같아야 한다.
+    """
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    codes, seen, out = {r["code"] for r in regions}, set(), []
+    dt.date.fromisoformat(doc["reviewed"])
+    if doc["coverage"] != "partial":
+        raise BuildError("events.json: coverage 는 partial 이어야 합니다.")
+    for e in doc["events"]:
+        where = f'events.json {e["name"]!r}'
+        if not e["name"].strip() or not e["about"].strip():
+            raise BuildError(f"{where}: 이름 또는 설명 없음")
+        if e["code"] not in codes:
+            raise BuildError(f"{where}: 경계에 없는 지역 코드 {e['code']!r}")
+        for d in (e["start"], e["end"]):
+            if dt.date.fromisoformat(d).isoformat() != d:
+                raise BuildError(f"{where}: 날짜 형식 오류 {d!r}")
+        if e["start"] > e["end"]:
+            raise BuildError(f"{where}: 시작일이 종료일보다 늦습니다.")
+        key = (e["code"], e["name"], e["start"])
+        if key in seen:
+            raise BuildError(f"{where}: 중복 행사")
+        seen.add(key)
+        if not e["sources"]:
+            raise BuildError(f"{where}: 출처 없음")
+        for s in e["sources"]:
+            if s["type"] not in ("official", "news") or not s["label"].strip() or not re.fullmatch(r"https://[^\s\"'<>]+", s["url"]):
+                raise BuildError(f"{where}: 출처 형식 오류")
+        joined = []
+        for topic in e["genrankTopics"]:
+            if topic not in ai:
+                raise BuildError(f"{where}: 없는 GenRank 주제 {topic!r}")
+            t = ai[topic]
+            for x in t["entities"]:
+                if x["name"] != e["name"]:
+                    continue
+                if x["code"] not in (None, e["code"]):
+                    raise BuildError(f"{where}: GenRank 항목의 지역이 다릅니다.")
+                joined.append({"topic": topic, "name": x["name"], "models": x["models"], "week": t["week"],
+                               "question": t["question"], "source": t["source"]})
+        out.append({**{k: e[k] for k in ("code", "name", "start", "end", "about", "sources")}, "genrank": joined})
+    return {"reviewed": doc["reviewed"], "coverage": doc["coverage"], "events": out}
+
+
+def usual(data, day, code, events):
+    """core.js baseline과 같은 계산: 앞뒤 42일 같은 요일 중간값(선택일·행사일 제외, 3일 이상)."""
+    values, d = [], dt.date.fromisoformat(day)
+    for k in range(-42, 43, 7):
+        x = d + dt.timedelta(k)
+        s = x.isoformat()
+        cell = data.get(x.year, {}).get(s, {}).get(code)
+        if k and cell and not any(e["code"] == code and e["start"] <= s <= e["end"] for e in events):
+            values.append(cell[0])
+    return (statistics.median(values) if len(values) >= 3 else None), len(values)
+
+
+def first_answer(data, day, code, events):
+    """스크립트 실행 전에도 보이는 첫 답. 자세한 근거는 app.js가 채운다."""
+    cell = data.get(int(day[:4]), {}).get(day, {}).get(code)
+    if not cell:
+        return "이 날짜의 방문자 자료가 없어 많았는지 적었는지 알 수 없습니다. 0명이라는 뜻이 아닙니다."
+    mid, n = usual(data, day, code, events)
+    if mid is None:
+        return f"비교할 같은 요일 자료가 {n}일뿐이라 평소보다 많았는지 판단하지 않았습니다."
+    if mid == 0:
+        return f"추정 방문자 {fmt(cell[0])}명, 비교 {n}일 중간값 0명. 기준값이 0이라 증감률을 계산할 수 없습니다."
+    on = [e["name"] for e in events if e["code"] == code and e["start"] <= day <= e["end"]]
+    return (f"추정 방문자 {fmt(cell[0])}명. 앞뒤 6주 같은 요일 {n}일의 중간값 {fmt(mid)}명과 비교해 {(cell[0] / mid - 1) * 100:+.1f}%입니다. "
+            + (f"‘{on[0]}’ 기간이었습니다." if on else "검토한 행사 목록에는 이 날짜와 맞는 행사가 없습니다."))
+
+
 # ---------- 초기 HTML ----------
 def fmt(n):
     s = f"{n:,.1f}"
@@ -209,7 +283,7 @@ def level(p):
     return LEVELS[min(3, int(p // 25))]
 
 
-def page(template, regions, years_data, ai, manifest, site):
+def page(template, regions, years_data, ai, manifest, site, events):
     esc = html.escape
     day, code = manifest["defaultDate"], manifest["defaultRegion"]
     rows = years_data.get(int(day[:4]), {}).get(day, {})
@@ -244,7 +318,7 @@ def page(template, regions, years_data, ai, manifest, site):
         or "방문자 자료가 아직 탑재되지 않았습니다."
     summary = (f"{day_label} {names[code]} 추정 방문자 {fmt(cell[0])}명. " if cell else "") + \
         "날짜를 움직이면 전국 250개 시군구의 방문 온도가 바뀌는 여행 달력. 한국관광공사 이동통신 추정 자료와 GenRank AI 추천을 구분해 보여 줍니다."
-    boot = json.dumps(dict(manifest, box=box), ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    boot = json.dumps(dict(manifest, box=box, events=events), ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     values = {
         "TITLE": "여행온도 365 | 언제 떠날지 먼저 고르는 전국 지도", "DESCRIPTION": esc(summary), "SITE": esc(site),
         "BOOT": boot, "VIEWBOX": " ".join(map(str, box)), "PATHS": "".join(paths),
@@ -261,7 +335,8 @@ def page(template, regions, years_data, ai, manifest, site):
                   else "방문 추정값은 있지만 비교할 확보일이 부족합니다." if cell
                   else "방문자 추정 자료 미확인. 0명을 뜻하지 않습니다."),
         "AI_META": esc(f'{cities["week"]} 주차 · “{cities["question"]}”'), "AI_LIST": ai_list, "COVERAGE": esc(ranges),
-        "AI_WEEK": esc(cities["week"]),
+        "AI_WEEK": esc(cities["week"]), "EVENT_COUNT": str(len(events)),
+        "ANSWER": f'<h3>왜 많았나, 왜 적었나</h3><p class="lead">{esc(first_answer(years_data, day, code, events))}</p>',
     }
     return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], template)
 
@@ -288,6 +363,7 @@ def build(db, out, *, allow_empty=False, site=SITE, today=None, snapshot=HERE / 
         raise BuildError("--site-url 은 https:// 로 시작하고 / 로 끝나야 합니다.")
     data = {y: aggregate(rows) for y, rows in raw.items()}
     ai = build_ai(json.loads(Path(snapshot).read_text(encoding="utf-8")), regions)
+    reviewed = load_events(regions, ai)
     years = sorted(set(DEFAULT_YEARS) | set(data))
     files = {str(y): f"visitors-{y}.json.gz" for y in sorted(data)}
     manifest = {
@@ -297,7 +373,7 @@ def build(db, out, *, allow_empty=False, site=SITE, today=None, snapshot=HERE / 
         "coverage": {str(y): {"first": min(d), "last": max(d), "days": len(d), "rows": len(raw[y])} for y, d in sorted(data.items())},
     }
     template = (HERE / "static" / "index.html").read_text(encoding="utf-8")
-    index = page(template, regions, data, ai, manifest, site)  # 쓰기 전에 모두 계산해 실패 시 기존 산출물을 보존
+    index = page(template, regions, data, ai, manifest, site, reviewed["events"])  # 쓰기 전에 모두 계산해 실패 시 기존 산출물을 보존
     day = manifest["defaultDate"]
     image = share_image(regions, data.get(int(day[:4]), {}).get(day, {}))
     out.mkdir(parents=True, exist_ok=True)
@@ -309,6 +385,7 @@ def build(db, out, *, allow_empty=False, site=SITE, today=None, snapshot=HERE / 
         body = json.dumps({"year": y, "days": days, "covered": len(raw[y])}, separators=(",", ":")).encode()
         (out / files[str(y)]).write_bytes(gzip.compress(body, 9, mtime=0))
     (out / "genrank.json").write_text(json.dumps(ai, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    (out / "events.json").write_text(json.dumps(reviewed, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     for name in COPY:
         (out / name).write_bytes((HERE / "static" / name).read_bytes())
     (out / "index.html").write_text(index, encoding="utf-8", newline="\n")

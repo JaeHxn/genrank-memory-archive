@@ -1,0 +1,178 @@
+"""Public data adapters. No request URL, response body or credential is logged."""
+import csv, gzip, json, os, re, sqlite3, datetime as dt, math, bisect, threading, time
+from pathlib import Path
+from urllib.parse import urlencode, unquote
+from urllib.request import urlopen, Request
+from decimal import Decimal
+from contextlib import closing
+
+HERE=Path(__file__).parent
+REGIONS=json.loads((HERE/"regions.json").read_text(encoding="utf-8"))
+BY_CODE={r["code"]:r for r in REGIONS}
+DATABASE=HERE/"visitors.sqlite3"
+QUESTIONS={"cities":"cities-best-general","attractions":"travel-attractions-best-general","events":"events-best-general","spring":"cultural-best-general-3","winter":"travel-mountains-best-general-2"}
+SOURCE="https://www.genrank.com/ko-kr/q/"
+DATALAB="https://apis.data.go.kr/B551011/DataLabService/locgoRegnVisitrDDList"
+TOUR="https://apis.data.go.kr/B551011/KorService2/searchFestival2"
+GEN="https://www.genrank.com/api/v2"
+LOCK=threading.Lock()
+cache={}
+def read_json(url,headers=None):
+    with urlopen(Request(url,headers=headers or {}),timeout=10) as r:
+        return json.load(r)
+
+def cached(key, ttl, fn):
+    with LOCK:
+        item=cache.get(key)
+        if item and time.monotonic() < item[0]: return item[1]
+        value=fn()
+        cache[key]=(time.monotonic()+ttl,value)
+        return value
+
+def database(path=DATABASE):
+    c=sqlite3.connect(path)
+    c.execute("CREATE TABLE IF NOT EXISTS visitors(day TEXT, code TEXT, value REAL NOT NULL, PRIMARY KEY(day,code))")
+    return c
+
+def parse_visitor(row):
+    if row.get("touDivNm") != "외지인(b)": return None
+    day=dt.datetime.strptime(str(row["baseYmd"]),"%Y%m%d").date().isoformat()
+    code=str(row["signguCode"])
+    if code not in BY_CODE: return None
+    value=float(Decimal(str(row["touNum"])))
+    if not math.isfinite(value) or value<0: raise ValueError("invalid visitor value")
+    return day,code,value
+
+def govt_page(url,key,params):
+    raw=read_json(url+"?"+urlencode(dict(params,serviceKey=unquote(key),MobileApp="TravelTemperature365",MobileOS="ETC",_type="json")))
+    response=raw["response"]; header=response["header"]
+    if str(header["resultCode"]) not in ("0000","00","0"): raise RuntimeError("Public API unsuccessful")
+    body=response["body"]
+    items=body.get("items") or {}
+    rows=items.get("item",[]) if isinstance(items,dict) else []
+    if isinstance(rows,dict): rows=[rows]
+    return rows,int(body.get("totalCount",0))
+
+def ingest(start,end):
+    key=os.getenv("KTO_VISITOR_KEY","").strip()
+    if not key: raise RuntimeError("KTO_VISITOR_KEY missing")
+    start,end=dt.date.fromisoformat(start),dt.date.fromisoformat(end)
+    if start>end or end>=dt.date.today(): raise ValueError("bad period")
+    count=0; calls=0; day=start
+    while day<=end:
+        last=min(day+dt.timedelta(days=6),end)
+        collected={}; page=1
+        while True:
+            if calls>=425: raise RuntimeError("run soft request limit reached")
+            calls+=1
+            rows,total=govt_page(DATALAB,key,{"startYmd":day.strftime("%Y%m%d"),"endYmd":last.strftime("%Y%m%d"),"pageNo":page,"numOfRows":1000})
+            for r in rows:
+                item=parse_visitor(r)
+                if item:
+                    d,code,v=item
+                    if not day.isoformat()<=d<=last.isoformat(): raise ValueError("wrong date returned")
+                    if (d,code) in collected and collected[d,code]!=v: raise ValueError("conflicting count")
+                    collected[d,code]=v
+            if page*1000>=total: break
+            if not rows: raise ValueError("incomplete page")
+            page+=1
+            time.sleep(0.25)
+        with closing(database()) as c, c:
+            c.executemany("INSERT OR REPLACE INTO visitors VALUES(?,?,?)",[(d,code,v) for (d,code),v in collected.items()])
+        count+=len(collected)
+        print(last.isoformat(),len(collected),"API calls",calls,flush=True)
+        day=last+dt.timedelta(days=1)
+    return count
+
+def import_csv(path):
+    # Only manually exported normalized KTO data, no synthetic inputs in production.
+    with open(path,encoding="utf-8-sig",newline="") as f:
+        rows=list(csv.DictReader(f))
+    values={}
+    for row in rows:
+        d=dt.date.fromisoformat(row["date"]).isoformat()
+        code=row["region_code"]; v=float(row["visitors"])
+        if code not in BY_CODE or not math.isfinite(v) or v<0 or d>=dt.date.today().isoformat(): raise ValueError("invalid row")
+        if (d,code) in values and values[d,code]!=v: raise ValueError("duplicate conflict")
+        values[d,code]=v
+    with closing(database()) as c, c: c.executemany("INSERT OR REPLACE INTO visitors VALUES(?,?,?)",[(d,code,v) for (d,code),v in values.items()])
+    return len(values)
+
+def year_data(year,path=DATABASE):
+    if not Path(path).exists():
+        snapshot=HERE/f"visitors-{year}.json.gz"
+        if path==DATABASE and snapshot.exists():
+            with gzip.open(snapshot,"rt",encoding="utf-8") as f: return json.load(f)
+        return {"days":{},"covered":0}
+    with closing(sqlite3.connect(path)) as c:
+        rows=c.execute("SELECT day,code,value FROM visitors WHERE day>=? AND day<=?",(f"{year}-01-01",f"{year}-12-31")).fetchall()
+    by_code={}
+    for day,code,value in rows: by_code.setdefault(code,[]).append(value)
+    for vals in by_code.values(): vals.sort()
+    result={}
+    for day,code,value in rows:
+        vals=by_code[code]
+        pct=round(100*(bisect.bisect_left(vals,value)+bisect.bisect_right(vals,value))/(2*len(vals))) if len(vals)>=30 else None
+        result.setdefault(day,{})[code]=[value,pct,len(vals)]
+    return {"days":result,"covered":len(rows)}
+
+def genrank(topic):
+    slug=QUESTIONS[topic]
+    def fetch():
+        key=os.getenv("GENRANK_API_KEY","").strip()
+        if not key:
+            snapshot=HERE/"genrank-snapshot.json"
+            if snapshot.exists(): return json.loads(snapshot.read_text(encoding="utf-8"))[topic]
+            raise RuntimeError("GENRANK_API_KEY missing")
+        raw=read_json(GEN+"/questions/"+slug+"/results?language=ko",{"Authorization":"Bearer "+key})
+        week=dt.date.fromisoformat(raw["week_start"]).isoformat()
+        rows={}; models={str(m["model_id"]):str(m["name"]) for m in raw["models"]}
+        for response in raw["responses"]:
+            if response.get("status")!="ok": continue
+            model=str(response["model_id"])
+            for entity in response.get("entities",[]):
+                if entity.get("role")!="answer": continue
+                name=str(entity["name"])
+                row=rows.setdefault(name,{"name":name,"models":set(),"positions":[],"reasons":set(),"domains":set()})
+                row["models"].add(models.get(model,model))
+                for sentence in re.split(r"[`r`n.!?]+",str(response.get("response_text",""))):
+                    if name not in sentence: continue
+                    for label,words in {"역사·문화":("역사","문화","유적","한옥","유네스코"),"바다":("바다","해변","해수욕장","해안"),"자연·산책":("자연","산책","숲","산행"),"미식":("음식","맛집","먹거리","시장"),"계절 체험":("벚꽃","눈꽃","축제","단풍","스키")}.items():
+                        if any(w in sentence for w in words): row["reasons"].add(label)
+                for citation in response.get("citations",[]):
+                    if citation.get("domain"): row["domains"].add(str(citation["domain"]))
+                rank=entity.get("rank")
+                if type(rank) is int and rank>0: row["positions"].append(rank)
+        out=[{"name":r["name"],"models":sorted(r["models"]),"answer_positions":sorted(r["positions"]),"reason_tags":sorted(r["reasons"]),"answer_citation_domains":sorted(r["domains"])} for r in rows.values()]
+        out.sort(key=lambda r:(-len(r["models"]),r["name"]))
+        return {"week":week,"question":raw["question"]["text"],"source":SOURCE+slug,"entities":out,"snapshot":False}
+    return cached("ai:"+topic,86400,fetch)
+
+def festival(day):
+    key=os.getenv("KTO_EVENT_KEY","").strip()
+    if not key: raise RuntimeError("KTO_EVENT_KEY missing")
+    date=dt.date.fromisoformat(day).strftime("%Y%m%d")
+    def fetch():
+        rows,_=govt_page(TOUR,key,{"eventStartDate":date,"eventEndDate":date,"numOfRows":100,"pageNo":1,"arrange":"A"})
+        return [{"title":str(r["title"]),"address":str(r.get("addr1","")),"start":r.get("eventstartdate"),"end":r.get("eventenddate"),"id":str(r.get("contentid",""))} for r in rows if str(r.get("eventstartdate",""))<=date<=str(r.get("eventenddate",""))]
+    return cached("events:"+day,3600,fetch)
+
+if __name__=="__main__":
+    import sys
+    try:
+        if sys.argv[1]=="snapshot":
+            year=int(sys.argv[2]); result=year_data(year)
+            if not result["covered"]: raise ValueError("no valid source rows")
+            with gzip.open(HERE/f"visitors-{year}.json.gz","wt",encoding="utf-8") as f: json.dump(result,f,ensure_ascii=False,separators=(",",":"))
+            print("Snapshot",year,"days",len(result["days"]),"rows",result["covered"])
+        elif sys.argv[1]=="ai-snapshot":
+            if not os.getenv("GENRANK_API_KEY"): raise RuntimeError("key required")
+            result={t:dict(genrank(t),snapshot=True) for t in QUESTIONS}
+            (HERE/"genrank-snapshot.json").write_text(json.dumps(result,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
+            print("GenRank snapshots",len(result))
+        elif sys.argv[1]=="fetch": print("Imported rows:",ingest(sys.argv[2],sys.argv[3]))
+        elif sys.argv[1]=="csv": print("Imported rows:",import_csv(sys.argv[2]))
+        else: raise ValueError()
+    except Exception as e:
+        print("Import stopped:",type(e).__name__,"Check service activation, returned field names, dates and quota.")
+        sys.exit(1)

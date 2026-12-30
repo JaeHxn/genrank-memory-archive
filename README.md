@@ -1,18 +1,26 @@
-# 추억 대진표: 우리 집 1위 vs AI 1위
+# 여행온도 365
+**여행 날짜를 고르는 전국 시군구 지도.** GenRank 추천과 한국관광공사 일별 방문자 추정 / 행사 자료를 분리해 읽는다. 기존 추억 대진표는 Git 이력에서 보존했다.
 
-한국 드라마 두 편 중 내 최애를 고르고, GENRANK의 같은 주간 목록에서 두 작품의 순위를 비교하는 개발 트랙 시제품. AI 추천 순위는 시청률·역대 순위·사용자 투표 결과가 아니다.
+## 실행
+Python 3.10+ (표준 라이브러리만 사용), `python app.py` → http://127.0.0.1:8000/
+`python -m unittest -v`; `node --check app.js`(선택).
+서버 환경 변수 `GENRANK_API_KEY`, `KTO_VISITOR_KEY`, `KTO_EVENT_KEY` 설정. 키는 브라우저, URL, Git에 넣지 않는다. .env.example은 템플릿이며 자동 로딩하지 않는다.
 
-## 실행 (Python 3.10+)
-1. 서버 환경 변수 GENRANK_API_KEY를 설정한다. 값은 브라우저, URL, README, Git에 넣지 않는다. Windows에는 이미 승인된 암호화 보관본이 있으므로 별도 평문 파일을 만들지 않는다.
-2. `python app.py` 실행 → http://127.0.0.1:8000/
-3. `python -m unittest -v`로 테스트. 테스트 순위는 합성 데이터이며 실제 서비스에는 쓰이지 않는다.
+실제 KTO 서비스 키 활용 승인 후: `python data_layer.py fetch 2026-01-01 2026-12-29` (날짜별 페이지네이션·서비스 쿼터 고려; 먼저 1일만 검증하고 점진 확대). 외지인(b)만 가져오고 API 결과의 5자리 지역 코드·날짜를 확인한다. 불일치 지역은 매칭하지 않는다. 공식 내려받기 자료가 있을 때만 date,region_code,visitors 컬럼으로 정규화한 CSV를 `python data_layer.py csv file.csv`로 가져올 수 있다. 데이터베이스와 CSV는 Git 무시. 배포용 방문자 연도별 압축 스냅샷을 포함하면 키 없이 과거 자료를 조회한다. 데이터가 확보되지 않은 날짜/코드는 미확인; 임의 수치 없음. 날짜별 조회는 저장된 SQLite 읽기라 365일 재생 자체는 API 사용량을 소비하지 않는다.
 
-흐름: 주간 목록 불러오기 → 서로 다른 두 작품 선택 → 내 최애 선택 → 두 작품의 AI 순위와 주간 기준 확인. API 실패·키 미설정 시 결과 대신 오류를 표시한다. 24시간 서버 캐시로 반복 호출을 줄인다.
+## 방법과 한계
+- 2023 경계 250개 시군구 도형. V-World 원본 2023-07-29, KnellBalm 가공 (출처 표시 자유 사용 조건): https://github.com/KnellBalm/kr-admin-geojson . map_build.py로 좌표 투영 및 소수점 단순화. 행정구역 개편이나 코드체계 차이는 미확인으로 표시.
+- 방문자: 한국관광공사 이동통신 기반 추정 외지인(b) 값, 소수 포함. 실시간 인파·관광객 개인 수 아님. 날짜/지역 임의 합산 금지. 연도 내 지역별 최소 30일 값에서 중간순위 백분위; 데이터 없는 날짜는 미확인, 미래 예측 없음. 같은 기간의 확보된 과거 날짜끼리만 비교.
+- GenRank API: GET /api/v2/questions/{slug}/results?language=ko (cities-best-general, travel-attractions-best-general, events-best-general, cultural-best-general-3, travel-mountains-best-general-2). 실제 응답의 entity role answer와 model_id 고유 개수만 표시. 공식 점수·순위라고 주장하지 않음. 출처 페이지와 주차, 실제 모델 이름 표시. 정확히 같은 행정단위라고 확인된 일부 시/군만 이름 매핑; 광역(서울·부산 등)을 한 구에 자동 할당하지 않음. 24시간 프로세스 캐시, 실패는 명확히 표시. 최신 완료 주차는 API 기본 동작; 장기 호스팅 시 저장소 기반 캐시 추가 권장.
+- 공식 행사는 선택 날짜에 겹치는 첫 페이지 100건 중 최대 15건 표시(전국, 지역 필터 없음). 공식 등록/변경 내역을 확인한다. 행사와 방문 증가의 인과를 주장하지 않는다.
+- 개인 날짜/지역 URL 복사와 네이버 지도 검색; GPS·개인정보 수집 안 함.
+- SEO: 서버가 날짜/지역별 제목·설명·지도 경계와 핵심 안내를 HTML로 반환; OG 이미지와 robots 포함. 초기 HTML에도 선택 지역 방문 추정치와 저장된 GenRank 요약을 포함한다. 배포 후 OG 이미지 절대 URL 확인 필요.
+- 공모전 제출: 공개 배포 주소, GitHub 커밋 URL, 공개 시연 영상, 작품 이름/설명 필요. 아직 배포/접수하지 않음.
 
-## 제출 준비
-- 공개 배포 URL: 준비 중. 서버형 호스팅 필요. 주소/포트를 바꿀 때 HOST/PORT 환경 변수를 사용한다.
-- GitHub: 검증된 공개 커밋 URL 확인 필요.
-- 45초 시연: 첫 화면(5초) → 드라마 두 편(10초) → 내 선택과 AI 순위 비교(20초) → 주간 기준·출처(10초). 공개 동영상 URL 필요.
-- 확장 후보: 사용자 가족 한 줄 추억, 공개 출처가 검증된 방영 연도. 현재 결과에 방영 연도나 역사 데이터는 포함하지 않는다.
+[출처: GenRank.com](https://www.genrank.com/ko-kr/q/cities-best-general) · [공식 API](https://www.genrank.com/api/v2/docs.md) · [공모전](https://www.genrank.com/ko-kr/contest)
+[한국관광공사 방문자 API 신청](https://www.data.go.kr/data/15101972/openapi.do) · [행사 정보 API 신청](https://www.data.go.kr/data/15101578/openapi.do)
 
-[출처: GenRank.com](https://www.genrank.com/ko-kr/c/content-tv-kdramas) · [공식 API 문서](https://www.genrank.com/api/v2/docs.md) · [대회 안내](https://www.genrank.com/ko-kr/contest)
+## 실제 연동 상태
+GenRank 실제 5개 질문을 공식 API로 확인했고 2026-12-27 주차의 집계 응답을 저장했다. 관광공사 방문자 API도 실호출 확인(2025-01-01 매칭 235지역). 2026-11-30은 데이터 응답 확인, 12월 다수 표본은 빈 결과. 2018-01-01 응답 확인, 2017-12-31은 빈 결과. 날짜/지역별 데이터 미확인을 0으로 취급하지 않는다. 행사 API는 별도 이용승인이 없어 현재 미연동(HTTP 403). 테스트 fixture는 테스트 중에만 사용. 일주일 최대 1000행씩 페이지를 나눠 호출하고 실행당 425회 한도를 적용한다. 브라우저 시간 슬라이더는 저장 데이터만 읽는다.
+
+스냅샷 갱신: python data_layer.py snapshot 2025 / 2026, python data_layer.py ai-snapshot (GenRank 환경변수 필요). 공식 데이터의 출처·측정 주차 및 날짜를 유지한다. 실제 API 원문/인증키는 저장하지 않는다.

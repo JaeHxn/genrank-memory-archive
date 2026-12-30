@@ -34,7 +34,7 @@ def rankings():
         if len(rows) < 2:
             raise ValueError("비교할 작품 부족")
         data = {"week_start": week, "rankings": sorted(rows, key=lambda item: item["rank"])}
-        CACHE = (time.monotonic() + 600, data)
+        CACHE = (time.monotonic() + 86400, data)
         return data
 
 

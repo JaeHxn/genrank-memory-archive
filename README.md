@@ -7,7 +7,7 @@
 2. `python app.py` 실행 → http://127.0.0.1:8000/
 3. `python -m unittest -v`로 테스트. 테스트 순위는 합성 데이터이며 실제 서비스에는 쓰이지 않는다.
 
-흐름: 주간 목록 불러오기 → 서로 다른 두 작품 선택 → 내 최애 선택 → 두 작품의 AI 순위와 주간 기준 확인. API 실패·키 미설정 시 결과 대신 오류를 표시한다. 10분 서버 캐시로 반복 호출을 줄인다.
+흐름: 주간 목록 불러오기 → 서로 다른 두 작품 선택 → 내 최애 선택 → 두 작품의 AI 순위와 주간 기준 확인. API 실패·키 미설정 시 결과 대신 오류를 표시한다. 24시간 서버 캐시로 반복 호출을 줄인다.
 
 ## 제출 준비
 - 공개 배포 URL: 준비 중. 서버형 호스팅 필요. 주소/포트를 바꿀 때 HOST/PORT 환경 변수를 사용한다.
@@ -15,4 +15,4 @@
 - 45초 시연: 첫 화면(5초) → 드라마 두 편(10초) → 내 선택과 AI 순위 비교(20초) → 주간 기준·출처(10초). 공개 동영상 URL 필요.
 - 확장 후보: 사용자 가족 한 줄 추억, 공개 출처가 검증된 방영 연도. 현재 결과에 방영 연도나 역사 데이터는 포함하지 않는다.
 
-[공식 API 문서](https://www.genrank.com/api/v2/docs.md) · [대회 안내](https://www.genrank.com/ko-kr/contest)
+[출처: GenRank.com](https://www.genrank.com/ko-kr/c/content-tv-kdramas) · [공식 API 문서](https://www.genrank.com/api/v2/docs.md) · [대회 안내](https://www.genrank.com/ko-kr/contest)

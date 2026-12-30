@@ -1,6 +1,10 @@
 # 여행온도 365
 **여행 날짜를 고르는 전국 시군구 지도.** GenRank 추천과 한국관광공사 일별 방문자 추정 / 행사 자료를 분리해 읽는다. 기존 추억 대진표는 Git 이력에서 보존했다.
 
+## 기획·설계 문서
+- [제품 기획서](docs/PRODUCT_PLAN.md)
+- [기술 설계서](docs/TECHNICAL_DESIGN.md)
+
 ## 실행
 Python 3.10+ (표준 라이브러리만 사용), `python app.py` → http://127.0.0.1:8000/
 `python -m unittest -v`; `node --check app.js`(선택).

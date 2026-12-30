@@ -1,0 +1,406 @@
+/* 여행온도 365 화면. 빌드된 같은 폴더의 파일만 읽고 외부 API는 호출하지 않는다. */
+(() => {
+  const C = Core, $ = id => document.getElementById(id);
+  const boot = JSON.parse($('boot').textContent);
+  const { years, planYear, files, breaks } = boot;
+  const allYears = [...years, planYear];
+  const paths = [...document.querySelectorAll('#map path')];
+  const codes = paths.map(p => p.id.slice(1));
+  const pathOf = Object.fromEntries(paths.map(p => [p.id.slice(1), p]));
+  const names = Object.fromEntries([...$('region').options].map(o => [o.value, o.textContent]));
+  const store = {}, failed = new Set();
+  let ai = null, aiFailed = false, aiUnits = new Set();
+  let day = boot.defaultDate, region = boot.defaultRegion, mode = 'popular';
+  let rows = {}, timer = null, frame = 0, urlTimer = 0, heatKey = '', hoverCode = null;
+
+  const num = n => new Intl.NumberFormat('ko-KR', { maximumFractionDigits: n < 100 ? 1 : 0 }).format(n);
+  const pctText = p => `백분위 ${Math.round(p)}`;
+  function el(tag, text, attrs = {}) {
+    const e = document.createElement(tag);
+    if (text !== undefined && text !== null) e.textContent = text;
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    return e;
+  }
+  function svg(tag, attrs, text) {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  const isPlan = d => C.isPlan(d, years);
+  const neededYears = d => isPlan(d) ? years : [C.yearOf(d)];
+  const loading = d => neededYears(d).some(y => files[y] && !store[y] && !failed.has(y));
+  const broken = d => neededYears(d).some(y => failed.has(y));
+  const get = (d, code) => C.cell(store, d, code, years);
+
+  // ---------- 불러오기 ----------
+  async function loadYear(y) {
+    try {
+      const res = await fetch(files[y]);
+      if (!res.ok) throw Error(res.status);
+      let buf = await res.arrayBuffer();
+      const b = new Uint8Array(buf);
+      // 서버가 이미 압축을 풀어 보냈을 수도 있으므로 gzip 표식을 확인한다.
+      if (b[0] === 0x1f && b[1] === 0x8b) buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      store[y] = JSON.parse(new TextDecoder().decode(buf)).days;
+    } catch { failed.add(y); }
+    heatKey = '';
+    render();
+  }
+  async function loadAI() {
+    try {
+      const res = await fetch('genrank.json');
+      if (!res.ok) throw Error(res.status);
+      ai = await res.json();
+      for (const t of Object.values(ai)) for (const e of t.entities) if (e.match === 'unit') aiUnits.add(e.code);
+    } catch { aiFailed = true; }
+    renderTopic(); render();
+  }
+
+  // ---------- 그리기 ----------
+  function schedule() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); }
+  function setDay(d) {
+    if (C.parse(d) === null || !allYears.includes(C.yearOf(d))) return false;
+    day = d; schedule(); return true;
+  }
+  function setRegion(code, reveal) {
+    if (!Object.hasOwn(names, code) || !Object.hasOwn(pathOf, code)) return;
+    region = code; schedule();
+    if (reveal && matchMedia('(max-width:900px)').matches) $('detail').scrollIntoView({ block: 'start' });
+  }
+
+  function render() {
+    const y = C.yearOf(day), i = C.dayIndex(day);
+    rows = C.snapshot(store, day, codes, years);
+    $('slider').max = C.daysInYear(y) - 1;
+    $('slider').value = i;
+    $('slider').setAttribute('aria-valuetext', C.label(day));
+    if (document.activeElement !== $('date') || $('date').validity.valid) $('date').value = day;
+    $('day-label').textContent = C.label(day);
+    $('kind').textContent = isPlan(day) ? '과거 같은 시기 평균으로 본 참고값, 실측 아님' : '';
+    for (const r of document.querySelectorAll('input[name=year]')) r.checked = +r.value === y;
+    renderMap(); renderRanking(); renderDetail();
+    clearTimeout(urlTimer);
+    urlTimer = setTimeout(() => history.replaceState(null, '', shareUrl()), 300);
+  }
+
+  function renderMap() {
+    const vol = mode === 'volume' && breaks.length > 0;
+    const hits = mode === 'hidden' ? new Set(C.rank(rows, 'hidden', names, aiUnits).map(r => r.code)) : null;
+    $('map').classList.toggle('candidates', !!(hits && hits.size));
+    for (let k = 0; k < paths.length; k++) {
+      const p = paths[k], c = rows[codes[k]];
+      const s = c && !vol ? C.shade(c.pct) : null, v = c && vol ? C.absStep(c.value, breaks) : null;
+      if (s == null) p.removeAttribute('data-s'); else p.setAttribute('data-s', s);
+      if (v == null) p.removeAttribute('data-v'); else p.setAttribute('data-v', v);
+      p.classList.toggle('on', codes[k] === region);
+      p.classList.toggle('hit', !!(hits && hits.has(codes[k])));
+      p.setAttribute('aria-label', `${names[codes[k]]}, ${short(c)}`);
+      p.setAttribute('aria-pressed', codes[k] === region);
+    }
+    const n = Object.keys(rows).length, comparable = Object.values(rows).filter(c => c.pct !== null).length;
+    let text;
+    if (loading(day)) text = '방문자 자료를 불러오는 중입니다.';
+    else if (broken(day)) text = '방문자 자료를 불러오지 못했습니다. 새로고침해 주세요. 회색은 0명이 아닙니다.';
+    else if (n) text = vol ? `${n}개 시군구 방문자 추정값 확인 · ${codes.length - n}개 미확인(회색, 0명 아님)` : `${n}개 시군구 방문자 추정값 확인 · ${comparable}개 온도 산정 · ${n-comparable}개 비교 자료 부족 · ${codes.length-n}개 미확인(회색은 0명 아님)`;
+    else text = '이 날짜의 방문자 자료는 미확인입니다. 회색은 0명이 아닙니다.';
+    $('status').textContent = text;
+    renderLegend(vol); renderHover();
+  }
+  function renderHover() { const code = hoverCode || region; $('hover').textContent = `${names[code]} · ${short(rows[code])}`; }
+  function short(c) {
+    if (!c) return '미확인';
+    if (mode === 'volume') return `추정 ${num(c.value)}명`;
+    return c.pct === null ? '비교 자료 부족' : `${C.level(c.pct)}, ${pctText(c.pct)}`;
+  }
+  let legendFor = null;
+  function renderLegend(vol) {
+    if (legendFor === vol) return;
+    legendFor = vol;
+    const items = vol
+      ? breaks.concat(null).map((b, k) => [[`a${k}`], k === 0 ? `${num(breaks[0])}명 미만` : b === null ? `${num(breaks[k - 1])}명 이상` : `${num(breaks[k - 1])}명~`])
+      : C.LEVELS.map((l, k) => [[`c${2 * k}`, `c${2 * k + 1}`], `${l} ${k * 25}~${k * 25 + 25}`]);
+    $('legend').replaceChildren(...[...items, [['none'], vol ? '미확인' : '미확인 / 비교 자료 부족']].map(([cls, label]) => {
+      const s = el('span'); s.append(...cls.map(c => el('i', null, { class: c })), label); return s;
+    }));
+  }
+
+  const NOTES = {
+    popular: '그 지역의 평소보다 방문이 많은 순서입니다. 전국 방문자 수 순위가 아닙니다.',
+    quiet: '그 지역의 평소보다 방문이 적은 순서입니다. 한적함을 보장하지는 않습니다.',
+    hidden: 'AI 답변에 같은 시군구 이름이 나왔고, 이날 방문은 평소 하위 25% 이내인 곳입니다.',
+    volume: '하루 외지인 방문자 추정값이 큰 순서입니다. 지도 색도 방문 규모로 바뀝니다.'
+  };
+  function renderRanking() {
+    $('mode-note').textContent = NOTES[mode];
+    const list = C.rank(rows, mode, names, aiUnits).slice(0, 10);
+    if (!list.length) {
+      const why = loading(day) ? '자료를 불러오는 중입니다.' : mode === 'hidden' && Object.keys(rows).length ? '이 날짜에는 두 조건을 모두 만족하는 곳이 없습니다. 날짜를 옮겨 보세요.' : '이 날짜에 비교할 수 있는 자료가 없습니다.';
+      $('ranking').replaceChildren(el('li', why, { class: 'none' }));
+      return;
+    }
+    $('ranking').replaceChildren(...list.map(r => {
+      const li = el('li'), b = el('button', null, { type: 'button', 'data-code': r.code });
+      b.append(el('b', r.name), el('span', mode === 'volume' ? `${num(r.value)}명` : `${C.level(r.pct)} · ${pctText(r.pct)}`));
+      li.append(b); return li;
+    }));
+  }
+
+  function renderDetail() {
+    const c = rows[region], y = C.yearOf(day);
+    $('region').value = region;
+    $('name').textContent = names[region];
+    $('value').textContent = c ? `${c.plan ? '약 ' : ''}${num(c.value)}명` : '미확인';
+    $('level').textContent = !c ? (loading(day) ? '자료를 불러오는 중입니다.' : '방문자 추정 자료 미확인. 0명을 뜻하지 않습니다.')
+      : c.pct === null ? '방문 추정값은 있지만 비교할 확보일이 부족합니다.'
+      : c.plan ? `${C.level(c.pct)} · 과거 ${c.n}일 평균 ${pctText(c.pct)}`
+      : `${C.level(c.pct)} · 이 지역 ${y}년 확보 ${c.n}일 중 ${pctText(c.pct)}`;
+    $('naver').href = 'https://map.naver.com/p/search/' + encodeURIComponent(names[region]);
+    if (!$('why-panel').hidden) renderWhy();
+    renderHeat(); renderCompare();
+  }
+
+  // ---------- 왜 이 색? ----------
+  function renderWhy() {
+    const box = $('why-visit'), c = rows[region], y = C.yearOf(day), out = [];
+    if (!c) {
+      const dayHas = Object.keys(rows).length > 0;
+      out.push(el('p', loading(day) ? '자료를 불러오는 중입니다.'
+        : broken(day) ? '자료 파일을 불러오지 못해 회색으로 표시했습니다.'
+        : isPlan(day) ? '회색입니다. 2025·2026년 같은 시기, 같은 요일의 자료가 두 개 미만이라 참고값을 만들지 않았습니다.'
+        : dayHas ? '회색입니다. 이날 다른 지역 자료는 있지만, 이 시군구 코드와 정확히 일치하는 자료가 없습니다. 미공개인지 행정구역 코드가 바뀐 것인지는 확인되지 않았습니다.'
+        : '회색입니다. 이 날짜는 수집해 둔 방문자 자료의 범위 밖입니다.'));
+      out.push(el('p', '방문자가 0명이라는 뜻이 아닙니다.'));
+    } else if (c.plan) {
+      out.push(el('p', c.pct === null ? '과거 표본은 있지만 상대 비교에 필요한 확보일이 부족해 회색입니다.'
+        : `과거 ${c.samples.filter(s => s.pct !== null).length}일의 백분위를 평균하면 ${Math.round(c.pct)}이고, ‘${C.level(c.pct)}’ 구간의 색입니다.`));
+      const ul = el('ul');
+      for (const s of c.samples) ul.append(el('li', `${C.label(s.date)}: ${num(s.value)}명${s.pct === null ? ', 백분위 없음' : `, ${pctText(s.pct)}`}`));
+      out.push(ul, el('p', '2027년 실측이나 예보가 아닙니다.', { class: 'meta' }));
+    } else {
+      const vals = Object.values(store[y]).map(r => r[region]).filter(Boolean).map(r => r[0]).sort((a, b) => a - b);
+      const less = vals.filter(v => v < c.value).length, more = vals.filter(v => v > c.value).length;
+      if (c.pct === null) out.push(el('p', `${y}년 확보일이 ${vals.length}일뿐이라 회색입니다. 비교에는 최소 30일이 필요합니다.`));
+      else {
+        out.push(el('p', `${names[region]}의 ${y}년 확보 ${vals.length}일을 서로 비교했습니다. 이날보다 방문이 적은 날이 ${less}일, 많은 날이 ${more}일이라 백분위 ${Math.round(c.pct)}, ‘${C.level(c.pct)}’ 색입니다.`));
+        out.push(scale(c.pct));
+        out.push(el('p', `이 지역의 중간값은 하루 ${num((vals[Math.floor((vals.length-1)/2)] + vals[Math.floor(vals.length/2)]) / 2)}명, 이날은 ${num(c.value)}명입니다. 다른 지역과 견준 값이 아닙니다.`));
+      }
+    }
+    if (c && mode === 'volume') out.unshift(el('p', `지금 지도는 방문 규모 보기라, 추정 ${num(c.value)}명이 속한 구간의 파란색입니다. 아래는 기본 온도 색의 이유입니다.`));
+    box.replaceChildren(...out);
+    renderWhyAI();
+  }
+  function scale(p) {
+    const s = svg('svg', { viewBox: '0 0 320 34', class: 'scale', role: 'img', 'aria-label': `0에서 100 중 ${Math.round(p)}` });
+    for (let k = 0; k < 8; k++) s.append(svg('rect', { x: k * 40, y: 10, width: 40, height: 10, 'data-s': k }));
+    const x = Math.min(316, Math.max(4, p * 3.2));
+    s.append(svg('path', { d: `M${x} 10l-5 -8h10z`, fill: '#14231b' }), svg('text', { x: 0, y: 31 }, '한산'), svg('text', { x: 320, y: 31, 'text-anchor': 'end' }, '높음'));
+    return s;
+  }
+  function renderWhyAI() {
+    const box = $('why-ai');
+    if (!ai) { box.replaceChildren(el('p', aiFailed ? 'AI 자료를 불러오지 못했습니다.' : 'AI 자료를 불러오는 중입니다.')); return; }
+    const unit = [], place = [];
+    for (const t of Object.values(ai)) for (const e of t.entities) if (e.code === region) (e.match === 'unit' ? unit : place).push([t, e]);
+    const item = ([t, e]) => {
+      const li = el('li');
+      li.append(el('b', e.name), `: “${t.question}”에 AI ${e.models.length}종이 언급`);
+      li.append(el('span', `${e.models.join(', ')} · ${t.week} 주차`, { class: 'meta' }));
+      if (e.tags.length) li.append(el('span', `이름과 함께 나온 말: ${e.tags.join(', ')}`, { class: 'meta' }));
+      if (e.domains.length) li.append(el('span', `답변 전체가 인용한 곳: ${e.domains.slice(0, 4).join(', ')}${e.domains.length > 4 ? ` 외 ${e.domains.length - 4}곳` : ''}`, { class: 'meta' }));
+      li.append(el('a', 'GenRank 원문 답변', { href: t.source, target: '_blank', rel: 'noopener' }));
+      return li;
+    };
+    const out = [];
+    if (unit.length) { const ul = el('ul'); ul.append(...unit.map(item)); out.push(el('p', '같은 시군구 이름으로 언급됐습니다.'), ul); }
+    else out.push(el('p', '이 시군구와 정확히 연결되는 AI 추천은 미확인입니다.'));
+    if (place.length) { const ul = el('ul'); ul.append(...place.map(item)); out.push(el('p', '지역 이름이 붙은 장소·행사 언급입니다. 시군구 전체를 추천한 것은 아닙니다.'), ul); }
+    if (unit.length || place.length) out.push(el('p', '함께 나온 말은 자동으로 뽑은 키워드입니다. 이날 방문이 많거나 적은 원인을 뜻하지 않습니다.', { class: 'meta' }));
+    box.replaceChildren(...out);
+  }
+
+  // ---------- 달력·비교 ----------
+  const cellX = d => 26 + (d - 1) * 10, cellY = m => (m - 1) * 12;
+  function renderHeat() {
+    const y = C.yearOf(day), key = `${y}/${region}`;
+    if (key !== heatKey) {
+      heatKey = key;
+      const out = [];
+      for (let m = 1; m <= 12; m++) out.push(svg('text', { x: 0, y: cellY(m) + 9 }, `${m}월`));
+      for (let i = 0; i < C.daysInYear(y); i++) {
+        const d = C.fromIndex(y, i), c = get(d, region), s = c ? C.shade(c.pct) : null;
+        const r = svg('rect', { x: cellX(+d.slice(8)), y: cellY(+d.slice(5, 7)), width: 9, height: 11, class: 'cell', 'data-day': d });
+        if (s !== null) r.setAttribute('data-s', s);
+        r.append(svg('title', {}, `${C.label(d)} ${c && c.pct !== null ? `${C.level(c.pct)}, ${pctText(c.pct)}` : '미확인'}`));
+        out.push(r);
+      }
+      out.push(svg('rect', { class: 'now', id: 'now', width: 11, height: 13 }));
+      $('heat').replaceChildren(...out);
+      $('heat-title').textContent = `${y}년 온도 달력${y === planYear ? ' (과거 평균 참고값)' : ''}`;
+    }
+    $('now').setAttribute('x', cellX(+day.slice(8)) - 1);
+    $('now').setAttribute('y', cellY(+day.slice(5, 7)) - 1);
+  }
+  function renderCompare() {
+    const box = $('compare'), q = $('quieter');
+    if (!isPlan(day) && years.includes(C.yearOf(day) - 1)) {
+      const l = C.lastYear(store, day, region), ly = C.yearOf(day) - 1;
+      const none = !files[ly] || store[ly] ? '미확인' : failed.has(ly) ? '불러오지 못함' : '불러오는 중';
+      const text = c => c ? `${num(c[0])}명${c[1] === null ? '' : ` · ${C.level(c[1])}`}` : none;
+      const pairs = [[C.label(l.near.date), text(l.near.cell), '작년 같은 요일'], [C.label(l.same.date), text(l.same.cell), '작년 같은 날짜']];
+      if (l.near.date === l.same.date) pairs.pop();
+      box.replaceChildren(...pairs.flatMap(([d, v, k]) => [el('dt', `${k}, ${d}`), el('dd', v)]));
+    } else box.replaceChildren();
+    const b = C.quieter(store, day, region, years);
+    if (b) {
+      const go = el('button', `${C.label(b.date)}로 이동`, { type: 'button', 'data-day': b.date });
+      q.replaceChildren(`${isPlan(day) ? '앞뒤 7일 중 더 여유로운 과거 기반 참고 후보' : '앞뒤 7일 중 더 여유로웠던 날'}: ${pctText(b.pct)} `, go);
+    } else q.replaceChildren();
+  }
+
+  function renderTopic() {
+    if (!ai) return;
+    const t = ai[$('topic').value];
+    $('ai-meta').textContent = `${t.week} 주차 · “${t.question}”`;
+    $('ai-source').href = t.source;
+    $('ai-list').replaceChildren(...t.entities.slice(0, 8).map(e => {
+      const li = el('li');
+      li.append(e.code ? el('button', e.name, { type: 'button', 'data-code': e.code }) : el('b', e.name));
+      li.append(el('span', `AI ${e.models.length}종 · ${e.match === 'unit' ? names[e.code] : e.match === 'place' ? `${names[e.code]}의 장소·행사` : '시군구 연결 미확인'}`));
+      return li;
+    }));
+  }
+
+  // ---------- 재생 ----------
+  function stop() {
+    clearTimeout(timer); timer = null;
+    $('play').textContent = '▶ 재생'; $('play').setAttribute('aria-pressed', 'false');
+    $('status').setAttribute('aria-live', 'polite');
+  }
+  function step() {
+    const y = C.yearOf(day), i = C.dayIndex(day);
+    if (i + 1 >= C.daysInYear(y)) { stop(); return; }
+    setDay(C.fromIndex(y, i + 1));
+    timer = setTimeout(step, +$('speed').value);
+  }
+  function play() {
+    const y = C.yearOf(day);
+    if (C.dayIndex(day) + 1 >= C.daysInYear(y)) setDay(C.fromIndex(y, 0));
+    $('play').textContent = 'Ⅱ 정지'; $('play').setAttribute('aria-pressed', 'true');
+    $('status').setAttribute('aria-live', 'off');  // 재생 중 화면낭독기에 매일 읽히지 않게 한다
+    timer = setTimeout(step, +$('speed').value);
+  }
+
+  // ---------- 확대·이동 ----------
+  const full = boot.box, map = $('map');
+  let view = [...full];
+  function setView(x, y, w) {
+    w = Math.min(full[2], Math.max(full[2] / 12, w));
+    const h = w * full[3] / full[2];
+    view = [Math.min(full[0] + full[2] - w, Math.max(full[0], x)), Math.min(full[1] + full[3] - h, Math.max(full[1], y)), w, h];
+    map.setAttribute('viewBox', view.map(n => Math.round(n * 10) / 10).join(' '));
+    map.classList.toggle('zoomed', w < full[2] * 0.999);
+    $('zoom-in').disabled = w <= full[2] / 12 * 1.001;
+    $('zoom-out').disabled = $('zoom-reset').disabled = w >= full[2] * 0.999;
+  }
+  function zoom(f, at) {
+    const [cx, cy] = at || [view[0] + view[2] / 2, view[1] + view[3] / 2], w = Math.min(full[2], Math.max(full[2] / 12, view[2] / f)), k = w / view[2];
+    setView(cx - (cx - view[0]) * k, cy - (cy - view[1]) * k, w);
+  }
+  function center(code) { const b = pathOf[code].getBBox(); return [b.x + b.width / 2, b.y + b.height / 2]; }
+  function point(e) { const m = map.getScreenCTM().inverse(); return [e.clientX * m.a + m.e, e.clientY * m.d + m.f]; }
+  const fingers = new Map();
+  let dragged = false;
+  map.addEventListener('pointerdown', e => { if (!fingers.size) dragged = false; fingers.set(e.pointerId, e); });
+  addEventListener('pointermove', e => {
+    const old = fingers.get(e.pointerId);
+    if (!old) return;
+    const other = [...fingers.values()].find(f => f.pointerId !== e.pointerId);
+    if (other) {
+      const dist = a => Math.hypot(a.clientX - other.clientX, a.clientY - other.clientY);
+      dragged = true;
+      if (dist(old) > 0) zoom(dist(e) / dist(old), point({ clientX: (e.clientX + other.clientX) / 2, clientY: (e.clientY + other.clientY) / 2 }));
+    } else {
+      if (!dragged && Math.hypot(e.clientX - old.clientX, e.clientY - old.clientY) < 6) return;
+      dragged = true;
+      const a = point(old), b = point(e);
+      setView(view[0] + a[0] - b[0], view[1] + a[1] - b[1], view[2]);
+    }
+    fingers.set(e.pointerId, e);
+  });
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => fingers.delete(e.pointerId));
+  $('zoom-in').addEventListener('click', () => zoom(1.8, view[2] >= full[2] * 0.999 ? center(region) : null));
+  $('zoom-out').addEventListener('click', () => zoom(1 / 1.8));
+  $('zoom-reset').addEventListener('click', () => setView(...full));
+
+  // ---------- 입력 ----------
+  $('slider').addEventListener('input', e => { if (timer) stop(); setDay(C.fromIndex(C.yearOf(day), +e.target.value)); });
+  $('date').addEventListener('input', e => { if (e.target.value) { if (timer) stop(); setDay(e.target.value); } });
+  $('years').addEventListener('change', e => setDay(C.inYear(day, +e.target.value)));
+  $('modes').addEventListener('change', e => { mode = e.target.value; schedule(); });
+  $('region').addEventListener('change', e => setRegion(e.target.value));
+  $('topic').addEventListener('change', renderTopic);
+  $('play').addEventListener('click', () => timer ? stop() : play());
+  $('why').addEventListener('click', () => {
+    const open = $('why-panel').hidden;
+    $('why-panel').hidden = !open; $('why').setAttribute('aria-expanded', open);
+    $('why').textContent = open ? '이유 닫기' : '왜 이 색?';
+    if (open) renderWhy();
+  });
+  for (const id of ['ranking', 'ai-list']) $(id).addEventListener('click', e => { const b = e.target.closest('[data-code]'); if (b) setRegion(b.dataset.code, true); });
+  for (const id of ['heat', 'quieter']) $(id).addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) { if (timer) stop(); setDay(b.dataset.day); } });
+
+  map.addEventListener('click', e => { const p = e.target.closest('path'); if (p && !dragged) { focusPath(p); setRegion(p.id.slice(1)); } });
+  map.addEventListener('pointerover', e => { const p = e.target.closest('path'); if (p) { hoverCode = p.id.slice(1); renderHover(); } });
+  map.addEventListener('pointerleave', () => { hoverCode = null; renderHover(); });
+  map.addEventListener('focusin', e => { const p = e.target.closest('path'); if (p) { hoverCode = p.id.slice(1); renderHover(); } });
+  $('detail-jump').addEventListener('click', () => { if ($('why-panel').hidden) $('why').click(); $('detail').scrollIntoView({block:'start'}); $('detail').focus({preventScroll:true}); });
+  function focusPath(p) { for (const q of paths) q.setAttribute('tabindex', q === p ? 0 : -1); p.focus({ preventScroll: true }); }
+  map.addEventListener('keydown', e => {
+    const p = e.target.closest('path'); if (!p) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setRegion(p.id.slice(1)); return; }
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!dir) return;
+    e.preventDefault();
+    const [x, y] = center(p.id.slice(1));
+    let best = null, score = Infinity;
+    for (const code of codes) {
+      const [a, b] = center(code), along = (a - x) * dir[0] + (b - y) * dir[1], across = Math.abs((a - x) * dir[1]) + Math.abs((b - y) * dir[0]);
+      if (along > 0.5 && along + across * 2 < score) { score = along + across * 2; best = code; }
+    }
+    if (best) focusPath(pathOf[best]);
+  });
+
+  // ---------- 공유 ----------
+  function shareUrl() {
+    const u = new URL(location.href);
+    u.search = ''; u.hash = '';
+    u.searchParams.set('date', day); u.searchParams.set('region', region);
+    if (mode !== 'popular') u.searchParams.set('mode', mode);
+    return u.href;
+  }
+  $('share').addEventListener('click', async () => {
+    const b = $('share');
+    try { await navigator.clipboard.writeText(shareUrl()); b.textContent = '링크를 복사했습니다'; }
+    catch { window.prompt('이 주소를 복사하세요', shareUrl()); }
+    setTimeout(() => { b.textContent = '이 날짜·지역 링크 복사'; }, 2000);
+  });
+  function readUrl() {
+    const q = new URLSearchParams(location.search), d = q.get('date'), r = q.get('region'), m = q.get('mode');
+    if (C.parse(d) !== null && allYears.includes(C.yearOf(d))) day = d;
+    if (Object.hasOwn(names, r) && Object.hasOwn(pathOf, r)) region = r;
+    if (Object.hasOwn(NOTES, m)) { mode = m; for (const x of document.querySelectorAll('input[name=mode]')) x.checked = x.value === m; }
+  }
+
+  readUrl();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) $('speed').value = '600';
+  $('months').replaceChildren(...Array.from({ length: 12 }, (_, m) => el('span', `${m + 1}월`)));
+  setView(...full);
+  for (const q of paths) q.setAttribute('tabindex', q === pathOf[region] ? 0 : -1);
+  render();
+  loadAI();
+  // 보고 있는 연도를 먼저, 나머지는 이어서 받는다.
+  const first = neededYears(day);
+  Promise.all(first.filter(y => files[y]).map(loadYear)).then(() => years.filter(y => files[y] && !first.includes(y)).forEach(loadYear));
+})();

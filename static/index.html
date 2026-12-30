@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{DESCRIPTION}}">
+<link rel="canonical" href="{{SITE}}">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:title" content="{{TITLE}}">
+<meta property="og:description" content="{{DESCRIPTION}}">
+<meta property="og:url" content="{{SITE}}">
+<meta property="og:image" content="{{SITE}}og.png">
+<meta property="og:image:alt" content="시군구별 방문 온도를 색으로 칠한 대한민국 지도">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#244638">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23244638'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%23e5a93f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script src="core.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#detail">지역 상세로 건너뛰기</a>
+<header>
+  <a class="logo" href="./">여행온도<span>365</span></a>
+  <h1>언제 떠날지 먼저 고르는 전국 지도</h1>
+  <a class="about" href="#sources">자료와 한계</a>
+</header>
+
+<main>
+<section class="map-card" aria-label="전국 방문 온도 지도">
+  <div class="bar">
+    <label class="date">날짜 <input id="date" type="date" value="{{DAY}}" min="{{MIN_DAY}}" max="{{MAX_DAY}}" required></label>
+    <fieldset id="years" class="seg"><legend class="sr">연도</legend>{{YEARS}}</fieldset>
+    <div class="zoom" role="group" aria-label="지도 확대와 축소">
+      <button type="button" id="zoom-in" aria-label="지도 확대">+</button>
+      <button type="button" id="zoom-out" aria-label="지도 축소">−</button>
+      <button type="button" id="zoom-reset">전체 보기</button>
+    </div>
+  </div>
+  <div class="day"><strong id="day-label">{{DAY_LABEL}}</strong><span id="kind"></span></div>
+  <svg id="map" viewBox="{{VIEWBOX}}" role="group" aria-label="시군구 지도. 화살표로 이동하고 Enter로 선택합니다.">{{PATHS}}</svg>
+  <div class="map-detail-bar"><p id="hover" class="hover" aria-hidden="true">지역을 누르면 선택됩니다</p><button type="button" id="detail-jump">선택 지역 · 왜 이 색?</button></div>
+  <div class="time">
+    <button type="button" id="play" aria-pressed="false">▶ 재생</button>
+    <div class="track">
+      <input id="slider" type="range" min="0" max="{{DAY_MAX}}" value="{{DAY_INDEX}}" step="1" aria-label="1년 중 날짜" aria-valuetext="{{DAY_LABEL}}">
+      <div id="months" class="months" aria-hidden="true"></div>
+    </div>
+    <label class="speed">빠르기 <select id="speed"><option value="600">느리게</option><option value="220" selected>보통</option><option value="80">빠르게</option></select></label>
+  </div>
+  <div id="legend" class="legend"></div>
+  <p id="status" class="status" role="status">{{STATUS}}</p>
+</section>
+
+<section class="detail" id="detail" tabindex="-1" aria-label="선택 지역 상세">
+  <label class="pick">지역 선택 <select id="region">{{OPTIONS}}</select></label>
+  <h2 id="name">{{REGION}}</h2>
+  <p id="value" class="value">{{VALUE}}</p>
+  <p id="level" class="level">{{LEVEL}}</p>
+  <button type="button" id="why" class="primary" aria-expanded="false" aria-controls="why-panel">왜 이 색?</button>
+  <div id="why-panel" class="why" hidden>
+    <h3>방문 자료로 정한 색</h3>
+    <div id="why-visit"></div>
+    <h3>GenRank AI 답변 근거 <small>색에는 쓰이지 않음</small></h3>
+    <div id="why-ai"></div>
+  </div>
+  <h3 id="heat-title">1년 온도 달력</h3>
+  <svg id="heat" viewBox="0 0 340 146" role="img" aria-labelledby="heat-title"></svg>
+  <dl id="compare" class="compare"></dl>
+  <p id="quieter" class="quieter"></p>
+  <div class="actions">
+    <a id="naver" href="https://map.naver.com/" target="_blank" rel="noopener">네이버 지도에서 보기</a>
+    <button type="button" id="share">이 날짜·지역 링크 복사</button>
+  </div>
+</section>
+
+<section class="rank" aria-label="여행 후보">
+  <fieldset id="modes" class="seg modes"><legend>어떤 여행을 찾나요?</legend>
+    <label><input type="radio" name="mode" value="popular" checked><span>인기</span></label>
+    <label><input type="radio" name="mode" value="quiet"><span>여유</span></label>
+    <label><input type="radio" name="mode" value="hidden"><span>숨은 여행</span></label>
+    <label><input type="radio" name="mode" value="volume"><span>방문 규모</span></label>
+  </fieldset>
+  <p id="mode-note" class="note">그 지역의 평소보다 방문이 많은 순서입니다. 전국 방문자 수 순위가 아닙니다.</p>
+  <ol id="ranking">{{RANKING}}</ol>
+</section>
+
+<section class="ai" aria-label="GenRank AI 추천">
+  <h2>AI는 어디를 추천했나</h2>
+  <p class="note">전국을 대상으로 한 질문의 답변입니다. 선택한 날짜·지역의 방문 자료와는 별개입니다.</p>
+  <label>질문 <select id="topic"><option value="cities">여행 도시</option><option value="attractions">관광 명소</option><option value="events">축제·행사</option><option value="spring">벚꽃 축제</option><option value="winter">겨울 눈꽃 산행</option></select></label>
+  <p id="ai-meta">{{AI_META}}</p>
+  <ul id="ai-list">{{AI_LIST}}</ul>
+  <a id="ai-source" href="https://www.genrank.com/ko-kr/q/cities-best-general" target="_blank" rel="noopener">출처: GenRank.com 원문 답변</a>
+</section>
+</main>
+
+<footer id="sources">
+  <h2>자료와 한계</h2>
+  <p><b>방문자.</b> <a href="https://www.data.go.kr/data/15101972/openapi.do">한국관광공사 지역별 방문자 수</a>의 이동통신 기반 외지인 추정값입니다. 실시간 인파나 관광객 실측이 아니며, 같은 사람이 여러 지역과 날짜에 잡힐 수 있어 더하지 않습니다. 탑재 범위: {{COVERAGE}}</p>
+  <p><b>온도.</b> 같은 지역의 같은 해 확보일(30일 이상)끼리 비교한 백분위입니다. 회색은 미확인이며 0명이 아닙니다. 2026년 7월부터는 지도와 연결되는 시군구 수가 줄어듭니다. 행정구역 개편의 영향일 수 있으나 원인은 확인하지 않았습니다.</p>
+  <p><b>2027년.</b> 2025·2026년의 같은 시기 ±7일 중 같은 요일을 평균한 참고값입니다. 실측이나 예보가 아니며, 명절·행사 이동은 반영하지 않습니다.</p>
+  <p><b>AI 추천.</b> 출처: <a href="https://www.genrank.com/ko-kr/q/cities-best-general">GenRank.com</a>, {{AI_WEEK}} 주차 저장본입니다. 언급한 AI 수는 공식 순위나 방문자 수가 아닙니다. 공식 행사 일정은 연동하지 않았으니 축제 날짜는 주최 측에서 확인하세요.</p>
+  <p><b>지도.</b> 국가공간정보포털 V-World(2023-07-29) 경계를 <a href="https://github.com/KnellBalm/kr-admin-geojson">KnellBalm/kr-admin-geojson</a>이 가공한 자료를 단순화했습니다. 현재 행정구역과 다를 수 있습니다.</p>
+</footer>
+<script id="boot" type="application/json">{{BOOT}}</script>
+</body>
+</html>

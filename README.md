@@ -5,7 +5,19 @@
 - [제품 기획서](docs/PRODUCT_PLAN.md)
 - [기술 설계서](docs/TECHNICAL_DESIGN.md)
 
-## 실행
+## 정적 웹 빌드 (GitHub Pages `/docs`)
+키와 네트워크 없이 `visitors.sqlite3`, `regions.json`, `genrank-snapshot.json`만 읽어 `docs/`를 만든다. 화면 원본은 `static/`이며 `docs/`의 결과 파일은 직접 고치지 않는다. SQLite는 공개하지 않고 집계 `visitors-YYYY.json.gz`만 내보낸다.
+
+```
+python build_static.py --expect-days 560 --expect-rows 130520
+python -m unittest -v
+node --test test_core.js
+python browser_static.py msedge
+```
+
+`browser_static.py`만 Playwright가 필요하다. 미리보기: `python -m http.server 8080 --directory docs`. 공개 주소가 다르면 빌드에 `--site-url https://…/`를 준다. 2027년은 2025·2026년 같은 시기 ±7일의 같은 요일 평균이며 예보가 아니다.
+
+## 실행 (기존 Python 개발 웹)
 Python 3.10+ (표준 라이브러리만 사용), `python app.py` → http://127.0.0.1:8000/
 `python -m unittest -v`; `node --check app.js`(선택).
 서버 환경 변수 `GENRANK_API_KEY`, `KTO_VISITOR_KEY`, `KTO_EVENT_KEY` 설정. 키는 브라우저, URL, Git에 넣지 않는다. .env.example은 템플릿이며 자동 로딩하지 않는다.
@@ -28,3 +40,10 @@ Python 3.10+ (표준 라이브러리만 사용), `python app.py` → http://127.
 GenRank 실제 5개 질문을 공식 API로 확인했고 2026-12-27 주차의 집계 응답을 저장했다. 관광공사 방문자 API도 실호출 확인(2025-01-01 매칭 235지역). 2026-11-30은 데이터 응답 확인, 12월 다수 표본은 빈 결과. 2018-01-01 응답 확인, 2017-12-31은 빈 결과. 날짜/지역별 데이터 미확인을 0으로 취급하지 않는다. 행사 API는 별도 이용승인이 없어 현재 미연동(HTTP 403). 테스트 fixture는 테스트 중에만 사용. 일주일 최대 1000행씩 페이지를 나눠 호출하고 실행당 425회 한도를 적용한다. 브라우저 시간 슬라이더는 저장 데이터만 읽는다.
 
 스냅샷 갱신: python data_layer.py snapshot 2025 / 2026, python data_layer.py ai-snapshot (GenRank 환경변수 필요). 공식 데이터의 출처·측정 주차 및 날짜를 유지한다. 실제 API 원문/인증키는 저장하지 않는다.
+
+## 1차 정적 웹 검증 (2026-12-30)
+
+- Claude Code Opus 5.6 Low 구현, Codex 검토 및 보완. 실제 560일/130,520행 스냅샷 (2025-01-01~12-09, 2026-01-01~08-05), GenRank 5개 질문 2026-12-27 관측 주차. 개인 식별 데이터·원본 SQLite·키 미포함.
+- Python 10개, Node 6개 통과. 클라우드의 로컬 Chromium 실행 파일이 없고 Playwright 공식 다운로드가 403을 반환해 자동 브라우저 테스트는 이 환경에서 미완료; 배포 후 브라우저 수동 검증 별도.
+- 미래 참고값은 과거 동일 시기/요일 자료 평균이며 실제 관측/예보가 아니다. 미수집일은 0이 아닌 회색.
+- 배포는 GitHub Pages main /docs, URL 및 실제 공개 상태는 배포 후 확인. 공모전 제출은 별도.

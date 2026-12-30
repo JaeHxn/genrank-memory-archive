@@ -73,3 +73,5 @@ GenRank 개발 트랙, 접수 마감 2027-01-11 23:59 KST, 결과 1/19. 제출 �
 - 공식 행사 일정 미연동. GitHub Pages 실제 배포 및 공모전 제출은 아직 미완료.
 
 [공모전 공식 안내](https://www.genrank.com/ko-kr/contest) · [기술 설계](TECHNICAL_DESIGN.md) · [저장소](https://github.com/JaeHxn/genrank-memory-archive)
+
+**사용자 최종 결정:** 기획·설계를 Git에 저장하고 후속 코딩은 Claude로 이어서 진행. Dot의 추가 구현/배포/API 수집 중지. 실제 진행 상태와 이어서 작업할 방법은 [기술 설계서 인수인계](TECHNICAL_DESIGN.md#8-claudecodex-인수인계-2026-12-30-사용자-지시로-작업-중지)를 확인한다.

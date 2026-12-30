@@ -80,3 +80,29 @@ SQLite visitors(day TEXT ISO, code TEXT, value REAL, PRIMARY KEY(day,code)). 원
 실제 공개 URL, 배포 커밋, 전체 날짜/코드 매칭 수, 정적 테스트 및 스크린샷, 실제 이용자 반응을 기록해 완성도를 개선한다.
 
 [제품 기획](PRODUCT_PLAN.md) · [GenRank 심사 기준](https://www.genrank.com/ko-kr/contest)
+
+## 8. Claude/Codex 인수인계 (2026-12-30 사용자 지시로 작업 중지)
+
+- 사용자가 코딩은 Claude로 이어서 진행하기로 결정했다. Dot은 2026-12-30에 추가 코딩·배포·API 수집을 중단했다. 현재 공개 GitHub에는 기존 실제 웹 코드(43f3170)와 기획/기술 문서만 있다. 로컬 작업트리의 app.js/index.html/style.css에서 2027 계획 모드 및 인기/여유/숨은 여행 UX를 작업하던 수정이 **미커밋**으로 남아 있으며, 의도적으로 보존했다. 해당 수정은 정적 Pages 및 최종 브라우저 테스트가 아직 완료되지 않았다.
+- 같은 PC의 동일 프로젝트 폴더에서 시작한다. `git status --short`, `git log -3 --oneline`, `git diff -- app.js index.html style.css`로 작업 중 변경을 확인한다. 로컬 변경을 지우거나 강제 덮어쓰지 않는다. 원격 최신화가 필요한 경우 먼저 차이를 검토하고 안전한 상태에서 `git pull --ff-only`를 사용한다. 동시에 두 에이전트가 같은 파일을 바꾸지 않는다. 변경 후 `python -m unittest -v`, `node --check app.js`, 선택적으로 실데이터가 확보된 상태에서 `python browser_smoke.py`(Playwright + Edge 필요)를 실행한다. `git diff --check`, secret scan, 명시적 파일 stage, `git commit`, `git push origin main`, 원격 HEAD 확인 순서로 진행한다. GitHub Pages 배포와 공모전 제출 상태는 별도 검증한다.
+- 수집 중지 당시 **실제 로컬 SQLite 기록**: 2025-01-01~2025-12-09, 343일 / 80,605 매칭행; 2026-01-01~2026-08-05, 217일 / 49,915 매칭행. 총 560일 / 130,520행(목표 699일 대비 80.1%). 2026년 7월 이후 주별 1,435행(205 지역×7일) 등 행정구역 코드 변화로 누락이 커졌다. 기존 2023 경계와 정확히 일치하는 코드만 적재하므로 회색/미확인 유지. 실제 데이터베이스는 로컬에 남아 있으며 아직 공개 스냅샷 생성/push하지 않았다.
+- 오늘 수집을 중단했다. 2025 49개 완료 주(6페이지/주 표본으로 ~294회 추정), 2026 31개 완료 주(실제 로그 186회), 커버리지 검증 약 22회 및 중간 취소 요청이 있을 수 있어 약 500회 규모로 추정, 정확한 총 호출수는 서비스 로그로 확인 필요. 1,000/일 및 900 소프트 한도 보호를 위해 같은 날 무조건 재시작하지 말 것. 다음날 잔여 쿼터 확인 후 Windows 사용자 승인된 암호화 보관본을 프로세스 환경변수로만 읽고 아래 미수집 구간부터 재개한다. 추가 이용승인/키 발급/배포 비용/외부 공모전 제출은 원칙대로 사용자 판단.
+
+```powershell
+# 이미 승인된 키를 현재 Windows 사용자의 로컬 DPAPI에서만 읽는다.
+# 값을 echo하거나 포함된 요청 URL을 출력하지 않는다.
+$secure = ConvertTo-SecureString ([IO.File]::ReadAllText((Join-Path $env:LOCALAPPDATA 'GenRank\\kto-key.dpapi')))
+$env:KTO_VISITOR_KEY = [System.Net.NetworkCredential]::new('', $secure).Password
+try {
+  python data_layer.py fetch 2025-12-10 2025-12-31
+  # 첫 구간 성공과 쿼터를 확인한 후 다음 구간
+  python data_layer.py fetch 2026-08-06 2026-11-30
+} finally { Remove-Item Env:KTO_VISITOR_KEY -ErrorAction SilentlyContinue }
+# 실제 DB coverage 확인 후에만 공개 집계 파일 생성
+python data_layer.py snapshot 2025
+python data_layer.py snapshot 2026
+```
+
+- GitHub Pages 구현: `docs/PRODUCT_PLAN.md`, `docs/TECHNICAL_DESIGN.md` 보존. 정적 빌드에서 `docs/index.html`(초기 지도·실데이터와 공개 메타), JS/CSS/regions.json/OG/GenRank 저장 요약/연도별 공개 압축 집계 및 `.nojekyll`만 생성. URL 상대 경로로 설정; `date`·`region` 쿼리 복원, gzip 브라우저 읽기 지원, API 키·서버·DB 없이 동작. repo settings → Pages → main /docs 배포, 실제 주소·404·자산·모바일·브라우저 콘솔 및 출처 검증. 코드/스냅샷 검증 이후에 활성화한다. 정적 웹에는 새 실데이터 자동 호출이 없으므로 최신화는 승인된 PC에서 실행 후 커밋한다. Pages 실제 활성화/공개 URL/대회 제출은 아직 없다.
+
+- 2027 추천 모드의 브라우저 테스트는 계획 상태: 동일 요일 과거 표본 ≥2, 표본 날짜/평균/출처, 2027 실측 아닌 라벨, 미실측 0 금지, 실제 2025/26 모드와 분리, 사용자 날짜 후보 버튼·지도 이동 검증. 이전 버전 4개 테스트 및 Edge 기본 사용자 동작 통과 사실과 혼동하지 않는다.

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>추억 대진표</title>
+<style>
+body{margin:0;background:#131126;color:#f7f3ff;font:1.05rem/1.6 system-ui,sans-serif}
+main{max-width:40rem;margin:8vh auto;padding:0 1.25rem}
+h1{font-size:clamp(2.4rem,8vw,4rem);line-height:1.1;margin:.3em 0}
+small,a{color:#dccbff} section{background:#24203d;padding:1.25rem;border-radius:1rem}
+label{display:block;margin:.6rem 0}select,button{font:inherit;padding:.55rem;border-radius:.5rem;max-width:100%}
+button{background:#e6d5ff;color:#19122e;border:0;margin:.4rem .45rem .4rem 0;cursor:pointer}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #ffbf69;outline-offset:3px}
+select{display:block;width:100%;box-sizing:border-box}
+</style>
+</head>
+<body><main>
+<small>이번 주 한국 드라마 · GENRANK</small>
+<h1>추억 대진표</h1>
+<p>내가 고른 최애, AI 추천 순위에서도 더 높을까?</p>
+<section aria-label="드라마 비교">
+<p id="status" role="status">이번 주 목록을 불러오는 중입니다.</p>
+<div id="choices" hidden>
+<label>첫 번째 작품<select id="first"></select></label>
+<label>두 번째 작품<select id="second"></select></label>
+<button id="pick-first">첫 번째가 내 최애</button>
+<button id="pick-second">두 번째가 내 최애</button>
+<p id="result" role="status"></p>
+</div>
+<button id="retry" hidden>다시 불러오기</button>
+</section>
+<p><small>AI 추천 순위이며 시청률이나 역대 인기 순위가 아닙니다. <a href="https://www.genrank.com/api/v2/docs.md">자료 출처: GENRANK</a></small></p>
+</main><script>
+const el = id => document.getElementById(id);
+let rows = [];
+async function load() {
+  el('choices').hidden = true;
+  el('retry').hidden = true;
+  el('status').textContent = '이번 주 목록을 불러오는 중입니다.';
+  try {
+    const response = await fetch('/api/rankings');
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    rows = data.rankings;
+    for (const id of ['first', 'second']) {
+      el(id).replaceChildren(...rows.map((row, index) => new Option(row.name, index)));
+      el(id).selectedIndex = id === 'first' ? 0 : 1;
+    }
+    const janggeum = rows.findIndex(row => row.name === '대장금');
+    const heojun = rows.findIndex(row => row.name === '허준');
+    if (janggeum >= 0 && heojun >= 0) {
+      el('first').selectedIndex = janggeum;
+      el('second').selectedIndex = heojun;
+    }
+    el('result').textContent = '';
+    el('status').textContent = '기준 주: ' + data.week_start + ' 시작';
+    el('choices').hidden = false;
+  } catch {
+    el('status').textContent = '이번 주 GENRANK 순위를 가져오지 못했습니다.';
+    el('retry').hidden = false;
+  }
+}
+function pick(first) {
+  const a = rows[el('first').selectedIndex], b = rows[el('second').selectedIndex];
+  if (a.name === b.name) { el('result').textContent = '서로 다른 두 작품을 골라 주세요.'; return; }
+  const winner = first ? a : b;
+  el('result').textContent = '내 최애: ' + winner.name + ' ｜ AI 순위: ' + a.name + ' ' + a.rank + '위, ' + b.name + ' ' + b.rank + '위';
+}
+el('pick-first').onclick = () => pick(true);
+el('pick-second').onclick = () => pick(false);
+el('retry').onclick = load;
+for (const id of ['first', 'second']) el(id).onchange = () => { el('result').textContent = ''; };
+load();
+</script></body></html>

@@ -1,5 +1,5 @@
 """정적 빌드 테스트. 임시 폴더의 시험용 DB만 쓰며 배포 자료에는 영향을 주지 않는다."""
-import datetime as dt, gzip, json, re, sqlite3, struct, tempfile, unittest
+import datetime as dt, gzip, hashlib, json, re, sqlite3, struct, tempfile, unittest
 from contextlib import closing
 from html.parser import HTMLParser
 from pathlib import Path
@@ -81,7 +81,9 @@ class StaticBuild(unittest.TestCase):
         self.assertEqual(len(page.ids), len(set(page.ids)))
         for a in page.assets:
             self.assertFalse(a.startswith(("/", "http")), a)
-            self.assertTrue((out / a).is_file(), a)
+            name, v = a.split("?v=")
+            self.assertTrue((out / name).is_file(), a)
+            self.assertEqual(v, hashlib.sha256((out / name).read_bytes()).hexdigest()[:12])
         boot = json.loads(re.search(r'id="boot"[^>]*>(.*?)</script>', text, re.S).group(1))
         for name in boot["files"].values():
             self.assertTrue((out / name).is_file(), name)

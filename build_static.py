@@ -3,7 +3,7 @@
 표준 라이브러리만 사용한다. 네트워크, 환경변수, API 키를 읽지 않는다.
 공개되는 것은 집계 JSON뿐이며 SQLite 원본은 복사하지 않는다. docs/*.md 는 건드리지 않는다.
 """
-import argparse, bisect, datetime as dt, gzip, html, json, math, re, sqlite3, statistics, sys
+import argparse, bisect, datetime as dt, gzip, hashlib, html, json, math, re, sqlite3, statistics, sys
 from contextlib import closing
 from pathlib import Path
 
@@ -321,6 +321,7 @@ def page(template, regions, years_data, ai, manifest, site, events):
     boot = json.dumps(dict(manifest, box=box, events=events), ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     values = {
         "TITLE": "여행온도 365 | 언제 떠날지 먼저 고르는 전국 지도", "DESCRIPTION": esc(summary), "SITE": esc(site),
+        **{name.split(".")[0].upper() + "_HASH": hashlib.sha256((HERE / "static" / name).read_bytes()).hexdigest()[:12] for name in COPY},
         "BOOT": boot, "VIEWBOX": " ".join(map(str, box)), "PATHS": "".join(paths),
         "OPTIONS": "".join(f'<option value="{r["code"]}"{" selected" if r["code"] == code else ""}>{esc(r["name"])}</option>'
                            for r in sorted(regions, key=lambda r: r["name"])),

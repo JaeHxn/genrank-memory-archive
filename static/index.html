@@ -34,6 +34,12 @@
   <div class="bar">
     <label class="date">날짜 <input id="date" type="date" value="{{DAY}}" min="{{MIN_DAY}}" max="{{MAX_DAY}}" required></label>
     <fieldset id="years" class="seg"><legend class="sr">연도</legend>{{YEARS}}</fieldset>
+    <fieldset id="units" class="seg"><legend class="sr">보기 단위</legend>
+      <label><input type="radio" name="unit" value="day" checked><span>일별</span></label>
+      <label><input type="radio" name="unit" value="week"><span>주간</span></label>
+    </fieldset>
+    <label>지역 검색 <input id="region-search" list="region-list" autocomplete="off"></label>
+    <datalist id="region-list"></datalist>
     <div class="zoom" role="group" aria-label="지도 확대와 축소">
       <button type="button" id="zoom-in" aria-label="지도 확대">+</button>
       <button type="button" id="zoom-out" aria-label="지도 축소">−</button>
@@ -71,6 +77,16 @@
   </div>
   <h3 id="heat-title">1년 온도 달력</h3>
   <svg id="heat" viewBox="0 0 340 146" role="img" aria-labelledby="heat-title"></svg>
+  <h3 id="weekly-title">주간 방문 합계</h3>
+  <svg id="weekly-chart" viewBox="0 0 324 100" role="img" aria-labelledby="weekly-title"></svg>
+  <details><summary>주간 합계와 백분위 텍스트 보기</summary><ul id="weekly-text"></ul></details>
+  <h3>두 지역 비교</h3>
+  <label>비교 지역 <select id="compare-region"><option value="">선택하세요</option></select></label>
+  <p id="period-total"></p>
+  <div class="table-scroll"><table>
+    <thead><tr><th scope="col">월~일</th><th id="compare-name-a" scope="col"></th><th id="compare-name-b" scope="col"></th></tr></thead>
+    <tbody id="weekly-comparison"></tbody>
+  </table></div>
   <dl id="compare" class="compare"></dl>
   <p id="quieter" class="quieter"></p>
   <div class="actions">

@@ -54,6 +54,34 @@ test('순위 모드', () => {
   assert.deepEqual(ids('volume'), ['b', 'c', 'a', 'd']);
 });
 
+test('주간 합계는 월요일 기준이며 결측을 0으로 처리하지 않는다', () => {
+  const store = { 2025: {}, 2026: {} };
+  const start = '2025-12-29';
+  for (let i = 0; i < 7; i++) {
+    const d = C.addDays(start, i);
+    store[C.yearOf(d)][d] = { a: [i, null, 1] };
+  }
+  assert.equal(C.weekStart('2026-01-01'), start);
+  assert.deepEqual(C.weekTotals(store, '2026-01-01', 'a'), {
+    start, end: '2026-01-04', value: 21, weekdays: 10, weekend: 11, average: 3
+  });
+  delete store[2026]['2026-01-02'];
+  assert.equal(C.weekTotals(store, start, 'a'), null);
+  assert.equal(C.periodTotal(store, start, '2026-01-04', 'a'), null);
+});
+
+test('주간 백분위는 완성 주 10개 이상, 공동값은 중간 순위', () => {
+  const store = { 2026: {} }, starts = C.weeksInYear(2026);
+  for (let i = 0; i < 10; i++) for (let j = 0; j < 7; j++) {
+    const d = C.addDays(starts[i], j);
+    store[2026][d] = { a: [i < 2 ? 1 : i, null, 1] };
+  }
+  assert.equal(C.weeklyCell(store, starts[0], 'a').pct, 10);
+  delete store[2026][C.addDays(starts[9], 1)];
+  assert.equal(C.weeklyCell(store, starts[0], 'a').pct, null);
+  assert.equal(C.weeklyCell(store, starts[9], 'a'), null);
+});
+
 test('전년 비교와 더 여유로운 날', () => {
   const l = C.lastYear({}, '2026-05-05', 'a');
   assert.equal(l.same.date, '2025-05-05');

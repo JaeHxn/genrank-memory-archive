@@ -17,9 +17,9 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#244638">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23244638'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%23e5a93f'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=f306a1d030fd">
-<script src="core.js?v=a2b113236cba" defer></script>
-<script src="app.js?v=bc46d2b6fee4" defer></script>
+<link rel="stylesheet" href="style.css?v=19e3ec1bed34">
+<script src="core.js?v=b9d8832b3398" defer></script>
+<script src="app.js?v=77e92da20781" defer></script>
 </head>
 <body>
 <a class="skip" href="#detail">지역 상세로 건너뛰기</a>
@@ -34,6 +34,12 @@
   <div class="bar">
     <label class="date">날짜 <input id="date" type="date" value="2026-06-30" min="2025-01-01" max="2027-12-31" required></label>
     <fieldset id="years" class="seg"><legend class="sr">연도</legend><label><input type="radio" name="year" value="2025"><span>2025</span></label><label><input type="radio" name="year" value="2026" checked><span>2026</span></label><label><input type="radio" name="year" value="2027"><span>2027 계획</span></label></fieldset>
+    <fieldset id="units" class="seg"><legend class="sr">보기 단위</legend>
+      <label><input type="radio" name="unit" value="day" checked><span>일별</span></label>
+      <label><input type="radio" name="unit" value="week"><span>주간</span></label>
+    </fieldset>
+    <label>지역 검색 <input id="region-search" list="region-list" autocomplete="off"></label>
+    <datalist id="region-list"></datalist>
     <div class="zoom" role="group" aria-label="지도 확대와 축소">
       <button type="button" id="zoom-in" aria-label="지도 확대">+</button>
       <button type="button" id="zoom-out" aria-label="지도 축소">−</button>
@@ -71,6 +77,16 @@
   </div>
   <h3 id="heat-title">1년 온도 달력</h3>
   <svg id="heat" viewBox="0 0 340 146" role="img" aria-labelledby="heat-title"></svg>
+  <h3 id="weekly-title">주간 방문 합계</h3>
+  <svg id="weekly-chart" viewBox="0 0 324 100" role="img" aria-labelledby="weekly-title"></svg>
+  <details><summary>주간 합계와 백분위 텍스트 보기</summary><ul id="weekly-text"></ul></details>
+  <h3>두 지역 비교</h3>
+  <label>비교 지역 <select id="compare-region"><option value="">선택하세요</option></select></label>
+  <p id="period-total"></p>
+  <div class="table-scroll"><table>
+    <thead><tr><th scope="col">월~일</th><th id="compare-name-a" scope="col"></th><th id="compare-name-b" scope="col"></th></tr></thead>
+    <tbody id="weekly-comparison"></tbody>
+  </table></div>
   <dl id="compare" class="compare"></dl>
   <p id="quieter" class="quieter"></p>
   <div class="actions">

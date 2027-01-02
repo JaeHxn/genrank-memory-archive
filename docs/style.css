@@ -136,3 +136,8 @@ footer h2{color:var(--ink)}
 @media(forced-colors:active){#map path,#heat rect,.legend i{forced-color-adjust:none}}
 
 .map-detail-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.map-detail-bar .hover{flex:1;text-align:left}.map-detail-bar button{font-size:14px;font-weight:700;white-space:nowrap}
+#region-search{min-height:40px;border:1px solid #aeb3a4;border-radius:6px;background:#fff;padding:6px 10px;max-width:100%}
+#weekly-chart{display:block;width:100%;height:auto}
+#weekly-chart .week-bar{fill:var(--green)}
+.table-scroll{overflow-x:auto}
+.table-scroll table{border-collapse:collapse;width:100%;font-size:14px}.table-scroll th,.table-scroll td{padding:5px;border-bottom:1px solid var(--line);text-align:left}

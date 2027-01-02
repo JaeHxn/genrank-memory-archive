@@ -65,6 +65,53 @@
     return out;
   }
 
+  // 주의 기준 연도는 월요일이 속한 해다. 결측일이 하나라도 있으면 합산하지 않는다.
+  function weekStart(d) { return addDays(d, -((weekday(d) + 6) % 7)); }
+  function periodTotal(store, start, end, code) {
+    let total = 0;
+    for (let d = start; d <= end; d = addDays(d, 1)) {
+      const c = raw(store, d, code);
+      if (!c) return null;
+      total += c[0];
+    }
+    return total;
+  }
+  function weekTotals(store, d, code) {
+    const start = weekStart(d), end = addDays(start, 6);
+    const value = periodTotal(store, start, end, code);
+    if (value === null) return null;
+    const weekdays = periodTotal(store, start, addDays(start, 4), code);
+    return { start, end, value, weekdays, weekend: value - weekdays, average: value / 7 };
+  }
+  function weeksInYear(y) {
+    const out = [];
+    for (let d = weekStart(`${y}-01-01`); d <= `${y}-12-31`; d = addDays(d, 7)) {
+      if (yearOf(d) === y) out.push(d);
+    }
+    return out;
+  }
+  function weeklySeries(store, y, code) {
+    const weeks = weeksInYear(y).map(d => ({ start: d, end: addDays(d, 6), cell: weekTotals(store, d, code) }));
+    const values = weeks.filter(w => w.cell).map(w => w.cell.value);
+    for (const w of weeks) if (w.cell) {
+      const less = values.filter(v => v < w.cell.value).length;
+      const equal = values.filter(v => v === w.cell.value).length;
+      w.cell.pct = values.length < 10 ? null : (less + equal / 2) / values.length * 100;
+      w.cell.n = values.length;
+      w.cell.plan = false;
+    }
+    return weeks;
+  }
+  function weeklyCell(store, d, code) {
+    const start = weekStart(d);
+    return weeklySeries(store, yearOf(start), code).find(w => w.start === start).cell;
+  }
+  function weeklySnapshot(store, d, codes) {
+    const out = {};
+    for (const code of codes) { const c = weeklyCell(store, d, code); if (c) out[code] = c; }
+    return out;
+  }
+
   // 후보 정렬. 여러 지표를 합친 점수는 만들지 않는다.
   function rank(rows, mode, names, aiUnits) {
     const list = Object.entries(rows).map(([code, c]) => ({ code, name: names[code], value: c.value, pct: c.pct }));
@@ -144,6 +191,6 @@
     return out;
   }
 
-  const Core = { eventsOn, median, baselineDates, baseline, afterEvent, explain, LEVELS, WEEK, parse, iso, addDays, yearOf, daysInYear, dayIndex, fromIndex, weekday, inYear, label, shade, level, absStep, planDates, planCell, isPlan, cell, snapshot, rank, lastYear, quieter };
+  const Core = { eventsOn, median, baselineDates, baseline, afterEvent, explain, LEVELS, WEEK, parse, iso, addDays, yearOf, daysInYear, dayIndex, fromIndex, weekday, inYear, label, shade, level, absStep, planDates, planCell, isPlan, cell, snapshot, weekStart, periodTotal, weekTotals, weeksInYear, weeklySeries, weeklyCell, weeklySnapshot, rank, lastYear, quieter };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core; else root.Core = Core;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

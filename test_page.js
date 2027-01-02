@@ -56,30 +56,29 @@ async function open(query, { fail = [], evidence = null } = {}) {
 }
 const has = (s, ...words) => { for (const w of words) assert.ok(s.includes(w), `'${w}' 없음: ${s}`); };
 
-test('많았던 날: 계산, 확인된 일정, 추정, 나중의 AI 추천을 나눠 보여 준다', async () => {
+test('많았던 날: 계산, 확인된 일정, 추정, 해당 주차 AI 자료 상태를 나눠 보여 준다', async () => {
   const p = await open('?date=2025-04-06&region=48129');
-  has(p.answer(), '왜 많았나?', '평소 일요일보다 124% 많았습니다', '진해군항제', '이유였을 수 있습니다', '115,010명', '11일', '+124.4%', '2026-12-27 주차', 'AI 5종', '증명하지 않습니다', '일부입니다');
+  has(p.answer(), '왜 많았나?', '평소 일요일보다 124% 많았습니다', '진해군항제', '이유였을 수 있습니다', '115,010명', '11일', '+124.4%', '관측 자료 미확인', '일부입니다');
   assert.deepEqual(p.items(), ['stat', 'fact', 'guess', 'later']);
-  has(p.links().join(' '), 'bigdata.gyeongnam.go.kr', 'https://www.genrank.com/ko-kr/q/cultural-best-general-3', 'https://www.genrank.com/ko-kr/q/events-best-general');
+  has(p.links().join(' '), 'bigdata.gyeongnam.go.kr');
   has(p.doc.ids.brief.textContent, '진해구', '진해군항제');
   assert.ok(p.doc.ids['why-panel'].hidden, '색 설명은 따로 접혀 있어야 한다');
-  has((await open('?date=2025-10-06&region=48170')).answer(), '+277.8%', '(언론)', 'AI 2종');
+  has((await open('?date=2025-10-06&region=48170')).answer(), '+277.8%', '(언론)', '관측 자료 미확인');
 });
 
 test('적었던 날: 행사 중 같은 요일과 비교하되 종료를 원인으로 단정하지 않는다', async () => {
   const p = await open('?date=2026-02-02&region=51790');
-  has(p.answer(), '왜 적었나?', '25% 적었습니다', '종료 1일 뒤', '확인되지 않았습니다', '-24.7%', '2026년 1월 26일 (월)', 'AI 3종');
+  has(p.answer(), '왜 적었나?', '25% 적었습니다', '종료 1일 뒤', '확인되지 않았습니다', '-24.7%', '2026년 1월 26일 (월)', '관측 자료 미확인');
   assert.ok(!p.answer().includes('이유였을 수'));
 });
 
 test('확인된 행사가 없으면 모른다고 답하고, 없는 이름에 AI 근거를 붙이지 않는다', async () => {
   const p = await open('?date=2025-10-06&region=47130');
   has(p.answer(), '정확한 이유는 알 수 없습니다', '추측하지 않습니다');
-  await p.idle(() => p.answer().includes('일자별 원인 미확인'));
-  has(p.answer(), 'GenRank AI 지역 맥락', '실제 방문 이유를 증명하지 않습니다');
+  has(p.answer(), 'GenRank AI 추천', '관측 자료 미확인');
   assert.deepEqual(p.items(), ['stat', 'guess', 'later']);
   const q = await open('?date=2025-05-03&region=46860');
-  has(q.answer(), '함평나비대축제', '정확히 같은 이름은 미확인');
+  has(q.answer(), '함평나비대축제', '관측 자료 미확인');
   assert.ok(!q.links().some(h => h.includes('genrank')));
 });
 
@@ -87,7 +86,7 @@ test('자료 없음, 미래, 불러오기 실패에는 비율을 만들지 않�
   for (const [date, word] of [['2026-12-25', '자료가 없어'], ['2027-04-06', '아직 방문 결과가 없는']]) {
     const p = await open(`?date=${date}&region=48129`);
     has(p.answer(), word);
-    assert.ok(!p.answer().includes('%') && !p.items().length);
+    assert.ok(!p.answer().includes('%') && !p.items().includes('stat'));
   }
   const p = await open('?date=2026-01-31&region=51790', { fail: ['visitors-2025.json.gz'] });  // 비교 기간이 해를 넘는다
   has(p.answer(), '불러오지 못해');
@@ -198,14 +197,39 @@ test('GenRank 등장 위치와 출처 있는 답변 일부를 보여 주고, 없
   const evidence = [
     { model: '시험 모델', position: 2, text: '시험용 <b>답변</b> 문장', source: 'https://www.genrank.com/ko-kr/q/cities-best-general' },
     { model: '주소 오류', position: 3, text: '보이면 안 됨', source: 'javascript:alert(1)' }];
-  const p = await open('?date=2025-10-06&region=47130', { evidence });
-  await p.idle(() => p.answer().includes('일자별 원인 미확인'));
+  const p = await open('?date=2026-12-27&region=47130', { evidence });
+  await p.idle(() => p.answer().includes('실제 방문 이유를 증명하지 않습니다'));
   p.doc.ids.why.on.click();
   const texts = [p.answer(), p.doc.ids['why-ai'].textContent];
   for (const t of [...texts, p.doc.ids['ai-list'].textContent]) has(t, '등장 위치', '1, 1, 2, 2, 3, 5');
   for (const t of texts) { has(t, '시험용 <b>답변</b> 문장', '시험 모델'); assert.ok(!t.includes('보이면 안 됨')); }
   const q = await open('?date=2025-10-06&region=47130');
   q.doc.ids.why.on.click();
-  await q.idle(() => q.answer().includes('일자별 원인 미확인'));
+  await q.idle(() => q.answer().includes('관측 자료 미확인'));
   assert.ok(!q.answer().includes('시험용'));
+  has(p.doc.ids['ai-list'].textContent, '장소를 지도에서 검색', '시험용 <b>답변</b> 문장');
+});
+
+test('slider scopes recommendations', async () => {
+  const p = await open('?date=2026-12-27&region=47130'), $ = p.doc.ids, C = p.Core;
+  await p.idle(() => p.answer().includes('실제 방문 이유를 증명하지 않습니다'));
+  $.slider.on.input({ target: { value: C.dayIndex('2026-12-26') } });
+  await p.idle(() => p.answer().includes('2026-12-20 주차 관측 자료 미확인'));
+  assert.ok(!p.links().some(h => h.includes('genrank')));
+  $.units.on.change({ target: { name: 'unit', value: 'week' } });
+  await p.idle(() => $.slider.attrs['aria-label'] === '1년 중 주');
+  assert.ok(!p.links().some(h => h.includes('genrank')));
+  $.slider.on.input({ target: { value: C.weeksInYear(2026).indexOf('2026-12-28') } });
+  await p.idle(() => p.answer().includes('2026-12-27 주차'));
+  has(p.answer(), '월요일 기준', '미확인');
+});
+
+test('주간 비교와 행사 설명으로 본문과 지도 요약을 갱신한다', async () => {
+  const p = await open('?date=2025-04-06&view=week&region=48129'), $ = p.doc.ids;
+  await ready(p);
+  has(p.answer(), '중간값', '진해군항제', '많았습니다', '이유였을 수 있습니다');
+  has($.brief.textContent, '진해군항제', '많았습니다');
+  $.slider.on.input({ target: { value: p.Core.weeksInYear(2025).indexOf('2025-02-03') } });
+  await p.idle(() => !p.answer().includes('진해군항제'));
+  has(p.answer(), '중간값', '이유 미확인');
 });

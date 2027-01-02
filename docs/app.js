@@ -10,7 +10,7 @@
   const pathOf = Object.fromEntries(paths.map(p => [p.id.slice(1), p]));
   const names = Object.fromEntries([...$('region').options].map(o => [o.value, o.textContent]));
   const store = {}, failed = new Set(), requested = new Set();
-  let ai = null, aiFailed = false, aiUnits = new Set();
+  let ai = null, aiFailed = false;
   let day = boot.defaultDate, region = boot.defaultRegion, mode = 'popular', unit = 'day';
   let rows = {}, timer = null, frame = 0, urlTimer = 0, heatKey = '', weeklyKey = '', hoverCode = null;
 
@@ -44,6 +44,12 @@
   const stepCount = y => unit === 'week' ? C.weeksInYear(y).length : C.daysInYear(y);
   const stepDay = (y, i) => unit === 'week' ? C.weeksInYear(y)[i] : C.fromIndex(y, i);
   const stepOf = d => unit === 'week' ? C.weeksInYear(viewYear(d)).indexOf(C.weekStart(d)) : C.dayIndex(d);
+  // 방문 주간은 월요일, GenRank 한국어판은 일요일에 시작한다.
+  const aiWeek = () => {
+    const anchor = unit === 'week' ? C.weekStart(day) : day;
+    return C.addDays(anchor, -C.weekday(anchor));
+  };
+  const selectedTopics = () => Object.values(ai || {}).filter(t => t.week === aiWeek());
   const get = (d, code) => C.cell(store, d, code, years);
   const dateText = d => `${+d.slice(0, 4)}년 ${+d.slice(5, 7)}월 ${+d.slice(8)}일`;
   const weekLabel = start => {
@@ -74,7 +80,6 @@
       const res = await fetch('genrank.json');
       if (!res.ok) throw Error(res.status);
       ai = await res.json();
-      for (const t of Object.values(ai)) for (const e of t.entities) if (e.match === 'unit') aiUnits.add(e.code);
     } catch { aiFailed = true; }
     renderTopic(); render();
   }
@@ -105,12 +110,14 @@
       : isPlan(day) ? '과거 같은 시기 평균으로 본 참고값, 실측 아님' : '';
     for (const r of document.querySelectorAll('input[name=year]')) r.checked = +r.value === y;
     for (const r of document.querySelectorAll('input[name=unit]')) r.checked = r.value === unit;
-    renderMap(); renderRanking(); renderDetail();
+    const aiUnits = mode === 'hidden'
+      ? new Set(selectedTopics().flatMap(t => t.entities.filter(e => e.match === 'unit').map(e => e.code))) : null;
+    renderMap(aiUnits); renderRanking(aiUnits); renderDetail();
     clearTimeout(urlTimer);
     urlTimer = setTimeout(() => history.replaceState(null, '', shareUrl()), 300);
   }
 
-  function renderMap() {
+  function renderMap(aiUnits) {
     const vol = mode === 'volume' && breaks().length > 0;
     const hits = mode === 'hidden' ? new Set(C.rank(rows, 'hidden', names, aiUnits).map(r => r.code)) : null;
     $('map').classList.toggle('candidates', !!(hits && hits.size));
@@ -158,7 +165,7 @@
     hidden: 'AI 답변에 같은 시군구 이름이 나왔고, 이날 방문은 평소 하위 25% 이내인 곳입니다.',
     volume: '하루 외지인 방문자 추정값이 큰 순서입니다. 지도 색도 방문 규모로 바뀝니다.'
   };
-  function renderRanking() {
+  function renderRanking(aiUnits) {
     $('mode-note').textContent = unit === 'week' && mode === 'hidden'
       ? 'AI 답변에 같은 시군구 이름이 나왔고, 이 주의 방문 합계가 완성된 주 중 하위 25% 이내인 곳입니다.'
       : unit === 'week' && mode === 'volume'
@@ -166,7 +173,7 @@
         : NOTES[mode];
     const list = C.rank(rows, mode, names, aiUnits).slice(0, 10);
     if (!list.length) {
-      const why = loading(day) ? '자료를 불러오는 중입니다.' : broken(day) ? '자료를 불러오지 못했습니다. 새로고침해 주세요.' : mode === 'hidden' && Object.keys(rows).length ? '이 기간에는 두 조건을 모두 만족하는 곳이 없습니다. 날짜를 옮겨 보세요.' : '이 기간에 비교할 수 있는 자료가 없습니다.';
+      const why = loading(day) ? '자료를 불러오는 중입니다.' : broken(day) ? '자료를 불러오지 못했습니다. 새로고침해 주세요.' : mode === 'hidden' && !selectedTopics().length ? aiStatus([]) : mode === 'hidden' && Object.keys(rows).length ? '이 기간에는 두 조건을 모두 만족하는 곳이 없습니다. 날짜를 옮겨 보세요.' : '이 기간에 비교할 수 있는 자료가 없습니다.';
       $('ranking').replaceChildren(el('li', why, { class: 'none' }));
       return;
     }
@@ -222,43 +229,54 @@
     }
     return out;
   }
-  function aiPart(e) {
-    if (!e.genrank.length) return part('later', 'GenRank AI 추천', `검토한 질문의 저장된 GenRank 답변에서 ‘${e.name}’와 정확히 같은 이름은 미확인입니다.`);
-    return part('later', `GenRank AI 추천 (${e.genrank[0].week} 주차 조사)`, ...e.genrank.flatMap(g => {
-      const p = el('p', `“${g.question}”에 AI ${g.models.length}종이 ‘${g.name}’ 언급: ${g.models.join(', ')} · ${g.week} 주차. `);
-      p.append(link('GenRank 원문 답변', g.source));
-      const saved = ai && ai[g.topic] && ai[g.topic].entities.find(x => x.name === g.name);
-      return [p, ...(saved ? aiDetail(saved) : [])];
-    }), el('p', 'GenRank에서 수집한 별도 주차의 AI 추천이며, 그날 방문이 늘거나 준 이유를 증명하지 않습니다.', { class: 'meta' }));
+  function aiStatus(topics) {
+    const scope = `${aiWeek()} 주차`;
+    if (!ai) return aiFailed ? `${scope} GenRank 자료를 불러오지 못했습니다.` : `${scope} GenRank 자료 확인 중입니다.`;
+    return topics.length ? `${scope} 저장 답변에서 이 지역 추천은 미확인입니다.` : `${scope} 관측 자료 미확인${unit === 'week' ? ' (선택 주의 월요일 기준)' : ''}입니다.`;
   }
-  function regionAIPart() {
-    if (!ai) return part('later', 'GenRank AI 지역 맥락', aiFailed ? 'GenRank 자료를 불러오지 못했습니다.' : 'GenRank 자료 확인 중입니다.');
-    const hits = [];
-    for (const t of Object.values(ai)) for (const e of t.entities) if (e.code === region && e.match === 'unit') hits.push([t, e]);
-    if (!hits.length) return part('later', 'GenRank AI 지역 맥락', '저장된 질문에서 이 시군구와 정확히 연결되는 추천은 미확인입니다.');
+  function recommendationPart(known) {
+    const topics = selectedTopics(), hits = [];
+    for (const t of topics) for (const e of t.entities) {
+      if (e.code === region || known.some(event =>
+        event.genrank.some(g => g.source === t.source && g.week === t.week && g.name === e.name))) hits.push([t, e]);
+    }
+    if (!hits.length) return part('later', 'GenRank AI 추천', aiStatus(topics));
     const refs = hits.sort((a, b) => b[1].models.length - a[1].models.length).slice(0, 3).flatMap(([t, e]) => {
-      const p = el('p', `“${t.question}”에서 ‘${e.name}’를 AI ${e.models.length}종이 언급 · ${t.week} 주차. `);
+      const p = el('p', `“${t.question}”에서 ‘${e.name}’ 언급 · ${e.models.join(', ')} (${t.week} 주차). `);
       p.append(link('GenRank 원문 답변', t.source));
-      return [p, ...aiDetail(e)];
+      return [p, ...aiDetail(e), el('p', e.tags.length ? `답변 키워드: ${e.tags.join(', ')}` : '저장된 추천 이유 키워드가 없습니다.', { class: 'meta' })];
     });
-    return part('later', 'GenRank AI 지역 맥락 (일자별 원인 미확인)', ...refs,
-      el('p', '이 답변은 장소에 대한 추천 맥락입니다. GenRank 읽기 API에서 해당 날짜의 증감 원인을 새로 질문할 수 없으며, 실제 방문 이유를 증명하지 않습니다.', { class: 'meta' }));
+    return part('later', `GenRank AI 추천 · ${aiWeek()} 주차${unit === 'week' ? ' (선택 주의 월요일 기준)' : ''}`, ...refs,
+      el('p', '이 답변은 해당 주차에 관측한 AI 추천입니다. 실제 방문 이유를 증명하지 않습니다.', { class: 'meta' }));
   }
   function renderAnswer() {
     if (unit === 'week') {
       const c = rows[region], start = C.weekStart(day), end = C.addDays(start, 6);
       const known = events.filter(e => e.code === region && e.start <= end && e.end >= start);
-      const lead = broken(day) ? '이 주의 방문자 자료를 불러오지 못했습니다. 새로고침해 주세요. 0명이라는 뜻이 아닙니다.'
+      let lead = broken(day) ? '이 주의 방문자 자료를 불러오지 못했습니다. 새로고침해 주세요. 0명이라는 뜻이 아닙니다.'
         : loading(day) ? '주간 방문자 자료를 불러오는 중입니다.'
         : !c ? '이 주의 방문자 합계는 미확인이라 많았는지 적었는지 알 수 없습니다. 0명이라는 뜻이 아닙니다.'
-        : c.pct === null ? `한 주 추정 방문자 합계는 ${num(c.value)}명이지만 완성된 비교 주가 부족합니다. 방문 이유는 확인되지 않았습니다.`
-        : `한 주 추정 방문자 합계는 ${num(c.value)}명으로, 완성된 ${c.n}주 중 ${pctText(c.pct)}입니다. 방문이 많거나 적었던 이유는 확인되지 않았습니다.`;
+        : `한 주 추정 방문자 합계는 ${num(c.value)}명입니다. 비교 자료 부족으로 평소 대비 증감과 이유는 미확인입니다.`;
       const items = [];
-      if (c) items.push(part('stat', '계산한 값', `월~일 합계 ${num(c.value)}명. ${c.pct === null ? `완성된 ${c.n}주로 백분위를 계산하기에는 부족합니다.` : `월요일이 속한 해의 완성된 ${c.n}주를 비교한 ${pctText(c.pct)}입니다.`}`, link('한국관광공사 방문자 데이터 출처', 'https://www.data.go.kr/data/15101972/openapi.do')));
-      items.push(...known.map(eventPart));
-      if (known.length) items.push(part('guess', '이유', '확인된 일정이 이 주와 겹치지만, 이 일정이 방문 합계에 영향을 주었는지는 확인되지 않았습니다.'));
-      items.push(...known.map(aiPart));
-      if (!known.length) items.push(regionAIPart());
+      if (c && !loading(day)) {
+        const otherWeeks = C.weeklySeries(store, C.yearOf(start), region)
+          .filter(w => w.cell && w.start !== start).map(w => w.cell.value);
+        const middle = c.pct === null ? null : C.median(otherWeeks);
+        const diff = middle > 0 ? (c.value - middle) / middle * 100 : null;
+        const basis = middle === null ? `다른 완성 주가 ${otherWeeks.length}주로 비교 자료가 부족합니다.`
+          : `월요일 기준 ${C.yearOf(start)}년의 다른 완성 ${otherWeeks.length}주 중간값 ${num(middle)}명${diff === null ? '이라 증감률을 계산할 수 없습니다.' : ` 대비 ${signed(diff)}입니다.`}`;
+        items.push(part('stat', '계산한 값', `월~일 추정 합계 ${num(c.value)}명. ${basis}`, link('한국관광공사 방문자 데이터 출처', 'https://www.data.go.kr/data/15101972/openapi.do')));
+        if (middle === 0) lead = `한 주 추정 방문자 합계는 ${num(c.value)}명입니다. 비교 중간값이 0명이라 증감률과 이유는 미확인입니다.`;
+        if (diff !== null) {
+          const change = Math.abs(diff) < 10 ? '평소 주간과 비슷했습니다' : `평소 주간보다 ${Math.abs(diff).toFixed(1)}% ${diff > 0 ? '많았습니다' : '적었습니다'}`;
+          lead = `추정 ${num(c.value)}명으로 ${change}. ${diff >= 10 && known.length
+            ? `‘${known.map(e => e.name).join('’, ‘')}’ 일정이 겹쳐 방문 증가의 이유였을 수 있습니다.`
+            : Math.abs(diff) >= 10 ? '증감 이유 미확인입니다.' : ''}`.trim();
+        }
+        if (diff >= 10 && known.length) items.push(part('guess', '추정', '확인된 일정과 방문 증가가 겹칩니다. 방문 목적 자료가 없어 행사 영향을 확정할 수 없습니다.'));
+      }
+      items.splice(c && !loading(day) ? 1 : 0, 0, ...known.map(eventPart));
+      items.push(recommendationPart(known));
       const ul = el('ul'); ul.append(...items);
       $('answer').replaceChildren(el('h3', '왜 많았나, 왜 적었나'), el('p', lead, { class: 'lead' }), ul,
         el('p', `행사 목록은 ${events.length}건만 검토한 일부입니다. 목록에 없다고 행사가 없었다는 뜻은 아닙니다.`, { class: 'meta' }));
@@ -266,12 +284,14 @@
       return;
     }
     const waiting = isPlan(day) ? [] : missingYears(day), items = [];
-    let title = '왜 많았나, 왜 적었나', lead, brief = null;
+    let title = '왜 많았나, 왜 적었나', lead;
+    const x = C.explain(store, day, region, events, years);
+    const known = x.after ? [x.after.event] : events.filter(e => e.code === region && e.start <= day && day <= e.end);
     if (waiting.length) {
       lead = waiting.some(y => failed.has(y)) ? '비교할 자료를 불러오지 못해 이유를 설명할 수 없습니다. 새로고침해 주세요.' : '비교할 자료를 불러오는 중입니다.';
     } else {
-      const x = C.explain(store, day, region, events, years), w = `${C.WEEK[C.weekday(day)]}요일`;
-      const known = x.after ? [x.after.event] : x.during, on = x.during.map(e => `‘${e.name}’`).join(', ');
+      const w = `${C.WEEK[C.weekday(day)]}요일`;
+      const on = known.map(e => `‘${e.name}’`).join(', ');
       if (x.status === 'plan') lead = '아직 방문 결과가 없는 날짜라 많거나 적었던 이유도 없습니다. 위 수치는 과거 평균 참고값입니다.';
       else if (x.status === 'missing') lead = '이 날짜의 방문자 자료가 없어 많았는지 적었는지 알 수 없습니다. 0명이라는 뜻이 아닙니다.';
       else if (x.status === 'zerobase') lead = `추정 방문자는 ${num(x.value)}명, 비교 ${x.n}일 중간값은 0명입니다. 기준값이 0이라 증감률을 계산할 수 없습니다.`;
@@ -284,8 +304,7 @@
         else if (x.reason === 'event') lead = `${more} ${on} 기간이었고, 이 행사가 이유였을 수 있습니다.`;
         else if (x.reason === 'after') {
           const { event, days, ref } = x.after;
-          brief = `${more} ‘${event.name}’ 종료 ${days}일 뒤입니다.`;
-          lead = `${brief} 행사가 끝난 것이 이유인지는 확인되지 않았습니다.`;
+          lead = `${more} ‘${event.name}’ 종료 ${days}일 뒤입니다. 행사가 끝난 것이 이유인지는 확인되지 않았습니다.`;
           if (ref) items.push(part('stat', '행사 중 같은 요일과 비교', `${C.label(ref.date)} ${num(ref.value)}명, 이날 ${num(x.value)}명으로 ${signed(ref.diff)} 차이입니다.`));
         } else {
           lead = `${more} 정확한 이유는 알 수 없습니다.`;
@@ -293,16 +312,16 @@
             : '검토한 행사 목록에 이 날짜와 맞는 행사가 없습니다. 날씨, 단풍, 연휴는 근거 자료가 없어 추측하지 않습니다.'));
         }
       }
-      items.push(...known.map(eventPart));
       if (x.reason === 'event') items.push(part('guess', '추정', '행사 기간과 방문 증가가 겹칩니다. 방문 자료에는 방문 목적이 없어 행사 때문이라고 확정할 수 없고, 다른 이유가 함께 있었을 수도 있습니다.'));
-      items.push(...known.map(aiPart));
-      if (!known.length && ['ok', 'nobase', 'zerobase'].includes(x.status)) items.push(regionAIPart());
     }
+    const inference = items.findIndex(i => i.getAttribute('class') === 'guess');
+    items.splice(inference < 0 ? items.length : inference, 0, ...known.map(eventPart));
+    items.push(recommendationPart(known));
     const out = [el('h3', title), el('p', lead, { class: 'lead' })];
     if (items.length) { const ul = el('ul'); ul.append(...items); out.push(ul); }
     out.push(el('p', `행사 목록은 ${events.length}건만 검토한 일부입니다. 목록에 없다고 행사가 없었다는 뜻은 아닙니다.`, { class: 'meta' }));
     $('answer').replaceChildren(...out);
-    $('brief').textContent = `${names[region]}: ${brief || lead}`;
+    $('brief').textContent = `${names[region]}${x.status === 'ok' ? ` · 추정 ${num(x.value)}명` : ''}: ${lead}`;
   }
 
   // ---------- 왜 이 색? ----------
@@ -352,9 +371,10 @@
   }
   function renderWhyAI() {
     const box = $('why-ai');
-    if (!ai) { box.replaceChildren(el('p', aiFailed ? 'AI 자료를 불러오지 못했습니다.' : 'AI 자료를 불러오는 중입니다.')); return; }
+    const topics = selectedTopics();
+    if (!topics.length) { box.replaceChildren(el('p', aiStatus(topics))); return; }
     const unit = [], place = [];
-    for (const t of Object.values(ai)) for (const e of t.entities) if (e.code === region) (e.match === 'unit' ? unit : place).push([t, e]);
+    for (const t of topics) for (const e of t.entities) if (e.code === region) (e.match === 'unit' ? unit : place).push([t, e]);
     const item = ([t, e]) => {
       const li = el('li');
       li.append(el('b', e.name), `: “${t.question}”에 AI ${e.models.length}종이 언급`);
@@ -488,11 +508,13 @@
     const t = ai[$('topic').value];
     $('ai-meta').textContent = `${t.week} 주차 · “${t.question}”`;
     $('ai-source').href = t.source;
-    $('ai-list').replaceChildren(...t.entities.slice(0, 8).map(e => {
+    $('ai-list').replaceChildren(...t.entities.map(e => {
       const li = el('li');
       li.append(e.code ? el('button', e.name, { type: 'button', 'data-code': e.code }) : el('b', e.name));
       li.append(el('span', `AI ${e.models.length}종 · ${e.match === 'unit' ? names[e.code] : e.match === 'place' ? `${names[e.code]}의 장소·행사` : '시군구 연결 미확인'}`));
-      if (positionText(e)) li.append(el('span', positionText(e)));
+      li.append(el('span', e.models.join(', '), { class: 'meta' }), ...aiDetail(e));
+      if (e.tags.length) li.append(el('span', `답변 키워드: ${e.tags.join(', ')}`, { class: 'meta' }));
+      li.append(link('장소를 지도에서 검색', 'https://map.naver.com/p/search/' + encodeURIComponent(e.name)));
       return li;
     }));
   }

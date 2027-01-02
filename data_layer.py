@@ -3,6 +3,7 @@ import csv, gzip, json, os, re, sqlite3, datetime as dt, math, bisect, threading
 from pathlib import Path
 from urllib.parse import urlencode, unquote
 from urllib.request import urlopen, Request
+from urllib.error import HTTPError
 from decimal import Decimal
 from contextlib import closing
 
@@ -120,16 +121,33 @@ def year_data(year,path=DATABASE):
         result.setdefault(day,{})[code]=[value,pct,len(vals)]
     return {"days":result,"covered":len(rows)}
 
-def genrank(topic):
+def genrank(topic, week=None):
     slug=QUESTIONS[topic]
+    if week is not None:
+        date=dt.date.fromisoformat(week)
+        if date.isoformat()!=week or date.weekday()!=6:
+            raise ValueError("GenRank week must be a Sunday in YYYY-MM-DD")
+    key=os.getenv("GENRANK_API_KEY","").strip()
+    if not key:
+        snapshot=HERE/"genrank-snapshot.json"
+        if snapshot.exists():
+            saved=json.loads(snapshot.read_text(encoding="utf-8"))
+            result=saved.get(topic)
+            if result and (week is None or result["week"]==week):
+                return result
+            if f"{topic}@{week}" in saved:
+                return saved[f"{topic}@{week}"]
+        raise RuntimeError("GenRank edition is not stored and GENRANK_API_KEY is missing")
+
     def fetch():
-        key=os.getenv("GENRANK_API_KEY","").strip()
-        if not key:
-            snapshot=HERE/"genrank-snapshot.json"
-            if snapshot.exists(): return json.loads(snapshot.read_text(encoding="utf-8"))[topic]
-            raise RuntimeError("GENRANK_API_KEY missing")
-        raw=read_json(GEN+"/questions/"+slug+"/results?language=ko",{"Authorization":"Bearer "+key})
-        week=dt.date.fromisoformat(raw["week_start"]).isoformat()
+        url=GEN+"/questions/"+slug+"/results?language=ko"
+        if week is not None: url+="&week="+week
+        raw=read_json(url,{"Authorization":"Bearer "+key})
+        edition=dt.date.fromisoformat(raw["week_start"])
+        if edition.weekday()!=6 or (week is not None and edition.isoformat()!=week):
+            raise ValueError("GenRank returned a different edition")
+        if not any(r.get("status")=="ok" for r in raw["responses"]):
+            raise ValueError("GenRank returned no successful model answer")
         rows={}; models={str(m["model_id"]):str(m["name"]) for m in raw["models"]}
         for response in raw["responses"]:
             if response.get("status")!="ok": continue
@@ -156,8 +174,35 @@ def genrank(topic):
                     if citation.get("domain"): row["domains"].add(str(citation["domain"]))
         out=[{"name":r["name"],"models":sorted(r["models"]),"answer_positions":sorted(r["positions"]),"reason_tags":sorted(r["reasons"]),"evidence":[v for _,v in sorted(r["evidence"].items())],"answer_citation_domains":sorted(r["domains"])} for r in rows.values()]
         out.sort(key=lambda r:(-len(r["models"]),r["name"]))
-        return {"week":week,"question":raw["question"]["text"],"source":SOURCE+slug,"entities":out,"snapshot":False}
-    return cached("ai:"+topic,86400,fetch)
+        return {"week":edition.isoformat(),"question":raw["question"]["text"],"source":SOURCE+slug,"entities":out,"snapshot":False}
+    return cached(f"ai:{topic}:{week or 'latest'}",86400,fetch)
+
+
+def save_genrank_snapshot(week=None, path=HERE/"genrank-snapshot.json"):
+    from tempfile import NamedTemporaryFile
+
+    if not os.getenv("GENRANK_API_KEY", "").strip(): raise RuntimeError("GENRANK_API_KEY missing")
+    fresh={topic:dict(genrank(topic, week),snapshot=True) for topic in QUESTIONS}
+    if len({entry["week"] for entry in fresh.values()})!=1:
+        raise ValueError("GenRank returned mixed editions; retry with an explicit week")
+    saved=json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    for topic, entry in fresh.items():
+        current=saved.get(topic)
+        if current is None or entry["week"]>=current["week"]:
+            if current and current["week"]!=entry["week"]:
+                saved[f"{topic}@{current['week']}"]=current
+            saved[topic]=entry
+        else:
+            saved[f"{topic}@{entry['week']}"]=entry
+    with NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,delete=False) as tmp:
+        staged=Path(tmp.name)
+        try:
+            json.dump(saved,tmp,ensure_ascii=False,separators=(",",":"))
+            tmp.close()
+            staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
+    return len(fresh)
 
 def festival(day):
     key=os.getenv("KTO_EVENT_KEY","").strip()
@@ -177,13 +222,16 @@ if __name__=="__main__":
             with gzip.open(HERE/f"visitors-{year}.json.gz","wt",encoding="utf-8") as f: json.dump(result,f,ensure_ascii=False,separators=(",",":"))
             print("Snapshot",year,"days",len(result["days"]),"rows",result["covered"])
         elif sys.argv[1]=="ai-snapshot":
-            if not os.getenv("GENRANK_API_KEY"): raise RuntimeError("key required")
-            result={t:dict(genrank(t),snapshot=True) for t in QUESTIONS}
-            (HERE/"genrank-snapshot.json").write_text(json.dumps(result,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
-            print("GenRank snapshots",len(result))
+            print("GenRank snapshots",save_genrank_snapshot(sys.argv[2] if len(sys.argv)>2 else None))
         elif sys.argv[1]=="fetch": print("Imported rows:",ingest(sys.argv[2],sys.argv[3]))
         elif sys.argv[1]=="csv": print("Imported rows:",import_csv(sys.argv[2]))
         else: raise ValueError()
+    except HTTPError as e:
+        if sys.argv[1] == "ai-snapshot" and e.code == 401:
+            print("GenRank HTTP 401: use the account's current API key from https://www.genrank.com/api-key. Saved editions were preserved.")
+        else:
+            print("Import stopped: HTTP", e.code)
+        sys.exit(1)
     except Exception as e:
         print("Import stopped:",type(e).__name__,"Check service activation, returned field names, dates and quota.")
         sys.exit(1)

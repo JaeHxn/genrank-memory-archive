@@ -32,6 +32,8 @@ python browser_static.py msedge
 ## 실행 (기존 Python 개발 웹)
 Python 3.10+ (표준 라이브러리만 사용), `python app.py` → http://127.0.0.1:8000/
 `python -m unittest -v`; `node --check app.js`(선택).
+GenRank 한국어 과거판은 환경 변수 `GENRANK_API_KEY`를 지정한 뒤 `py -3 data_layer.py ai-snapshot YYYY-MM-DD`로 수집한다. 날짜는 일요일 기준이다. 날짜를 생략하면 최신 완료판을 수집한다. 다섯 질문의 주차가 일치해야 갱신하며 기존 관측판을 보존한다. 성공 후 정적 사이트를 다시 빌드한다. 공식 API 인증 오류가 발생하면 기존 파일을 유지한다. [GenRank API v2 문서](https://www.genrank.com/api/v2/docs.md)
+
 서버 환경 변수 `GENRANK_API_KEY`, `KTO_VISITOR_KEY`, `KTO_EVENT_KEY` 설정. 키는 브라우저, URL, Git에 넣지 않는다. .env.example은 템플릿이며 자동 로딩하지 않는다.
 
 실제 KTO 서비스 키 활용 승인 후: `python data_layer.py fetch 2026-01-01 2026-12-29` (날짜별 페이지네이션·서비스 쿼터 고려; 먼저 1일만 검증하고 점진 확대). 외지인(b)만 가져오고 API 결과의 5자리 지역 코드·날짜를 확인한다. 불일치 지역은 매칭하지 않는다. 공식 내려받기 자료가 있을 때만 date,region_code,visitors 컬럼으로 정규화한 CSV를 `python data_layer.py csv file.csv`로 가져올 수 있다. 데이터베이스와 CSV는 Git 무시. 배포용 방문자 연도별 압축 스냅샷을 포함하면 키 없이 과거 자료를 조회한다. 데이터가 확보되지 않은 날짜/코드는 미확인; 임의 수치 없음. 날짜별 조회는 저장된 SQLite 읽기라 365일 재생 자체는 API 사용량을 소비하지 않는다.

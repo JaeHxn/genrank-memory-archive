@@ -117,6 +117,47 @@ class StaticBuild(unittest.TestCase):
         self.assertEqual([s["model"] for s in rows["강릉"]["evidence"]], ["모델B"])  # 이름 없는 다음 줄은 붙이지 않는다
         self.assertEqual(len(rows["강릉"]["evidence"][0]["text"]), data_layer.SNIPPET_MAX)
 
+    def test_genrank_explicit_edition_is_requested_and_never_substituted(self):
+        raw = {"week_start": "2026-12-27", "question": {"text": "q"}, "models": [],
+               "responses": [{"status": "ok", "model_id": 1, "entities": []}]}
+        with patch.dict(os.environ, {"GENRANK_API_KEY": "k"}), patch.dict(data_layer.cache, clear=True), \
+                patch.object(data_layer, "read_json", return_value=raw) as read:
+            self.assertEqual(data_layer.genrank("cities", "2026-12-27")["week"], "2026-12-27")
+            self.assertTrue(read.call_args.args[0].endswith("?language=ko&week=2026-12-27"))
+            with self.assertRaises(ValueError):
+                data_layer.genrank("cities", "2026-12-20")
+            with self.assertRaises(ValueError):
+                data_layer.genrank("cities", "2026-12-28")
+            self.assertEqual(read.call_count, 2)
+
+    def test_genrank_snapshot_preserves_other_editions_and_failed_refresh(self):
+        path = self.dir / "snap.json"
+        with patch.dict(os.environ, {"GENRANK_API_KEY": "k"}), \
+                patch.object(data_layer, "genrank", side_effect=lambda topic, week: {"week": week}):
+            for week in ("2026-12-27", "2026-12-20", "2027-01-03"):
+                data_layer.save_genrank_snapshot(week, path)
+        before = path.read_bytes()
+        saved = json.loads(before)
+        self.assertEqual(saved["cities"]["week"], "2027-01-03")
+        self.assertEqual(saved["cities@2026-12-27"]["week"], "2026-12-27")
+        self.assertEqual(saved["cities@2026-12-20"]["week"], "2026-12-20")
+        with patch.dict(os.environ, {"GENRANK_API_KEY": "k"}), \
+                patch.object(data_layer, "genrank", side_effect=OSError):
+            with self.assertRaises(OSError):
+                data_layer.save_genrank_snapshot("2027-01-10", path)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_reviewed_event_matches_historical_edition_even_after_refresh(self):
+        regions = b.load_regions()
+        snapshot = json.loads((HERE / "genrank-snapshot.json").read_text(encoding="utf-8"))
+        older = snapshot["events"]
+        snapshot["events@2026-12-27"] = older
+        snapshot["events"] = {**older, "week": "2027-01-03", "entities": []}
+        entries = b.load_events(regions, b.build_ai(snapshot, regions))["events"]
+        festival = next(e for e in entries if e["name"] == "진해군항제")
+        self.assertIn(("events", "2026-12-27"), {(g["topic"], g["week"]) for g in festival["genrank"]})
+        self.assertNotIn(("events", "2027-01-03"), {(g["topic"], g["week"]) for g in festival["genrank"]})
+
     def test_api_key_header_is_not_forwarded_on_redirect(self):
         with patch.object(data_layer, "urlopen", return_value=io.BytesIO(b"{}")) as opened:
             data_layer.read_json("https://www.genrank.com/x", {"Authorization": "Bearer k"})

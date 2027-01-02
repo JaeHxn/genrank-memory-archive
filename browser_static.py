@@ -92,6 +92,7 @@ try:
             page.screenshot(path=shots / f"first-{name}.png")
             check_layout(page, name)
             before = colors()
+            lead = text("#answer .lead")
 
             # 슬라이더를 실제로 끌면 놓기 전에 색이 바뀐다
             page.locator("#slider").scroll_into_view_if_needed()
@@ -102,6 +103,7 @@ try:
             page.mouse.move(box["x"] + box["width"] * 0.12, y, steps=5)
             page.wait_for_timeout(100)
             assert colors() != before, "슬라이더를 끄는 동안 색이 바뀌지 않음"
+            assert text("#answer .lead") != lead, "슬라이더를 끄는 동안 방문 설명이 바뀌지 않음"
             page.mouse.up()
 
             # 날짜 직접 입력
@@ -110,7 +112,8 @@ try:
 
             # 왜 이 색?
             page.locator("#why").click()
-            wait(page, "document.getElementById('why-ai').textContent.includes('GenRank 원문 답변')")
+            wait(page, "document.getElementById('why-ai').textContent.includes('관측 자료 미확인')")
+            assert not page.locator("#why-ai a").count()
             assert "백분위" in text("#why-visit")
             page.locator("#region").select_option("11110")
             wait(page, "document.getElementById('why-ai').textContent.includes('미확인')")
@@ -118,19 +121,37 @@ try:
             # 왜 많았나/적었나: 추가 클릭 없이 답이 보이고 종류별로 나뉜다
             def answer(day, code, *words):
                 page.goto(f"{base}?date={day}&region={code}")
-                wait(page, "document.querySelector('#answer .stat') !== null")
+                wait(page, "document.querySelector('#answer .stat') !== null && document.querySelector('#answer .later')?.textContent.includes('관측 자료 미확인')")
                 got = text("#answer")
                 for word in words:
                     assert word in got, (name, day, code, word, got)
+                assert not page.locator("#answer .later a").count()
                 return got
 
-            answer("2025-04-06", "48129", "왜 많았나?", "진해군항제", "+124.4%", "11일", "확인된 일정", "추정", "2026-12-27", "AI 5종", "증명하지 않습니다")
-            answer("2025-10-06", "48170", "왜 많았나?", "+277.8%", "(언론)", "AI 2종")
+            answer("2025-04-06", "48129", "왜 많았나?", "진해군항제", "+124.4%", "11일", "확인된 일정", "추정")
+            answer("2025-10-06", "48170", "왜 많았나?", "+277.8%", "(언론)")
             answer("2026-02-02", "51790", "왜 적었나?", "-24.7%", "종료 1일 뒤", "2026년 1월 26일", "확인되지 않았습니다")
-            answer("2025-04-27", "46860", "함평나비대축제", "정확히 같은 이름은 미확인")
+            answer("2025-04-27", "46860", "함평나비대축제")
             unknown = answer("2025-10-06", "47130", "정확한 이유는 알 수 없습니다")
             assert "확인된 일정" not in unknown
-            wait(page, "document.getElementById('answer').textContent.includes('일자별 원인 미확인')")
+
+            page.locator("#units label", has_text="주간").click()
+            wait(page, "document.getElementById('value').textContent.startsWith('한 주 합계')")
+            assert "관측 자료 미확인" in text("#answer .later")
+            weekly_total = text("#value")
+            page.locator("#slider").press("ArrowRight")
+            wait(page, "document.getElementById('date').value === '2025-10-13'")
+            assert text("#value").startswith("한 주 합계") and text("#value") != weekly_total
+            page.locator("#units label", has_text="일별").click()
+            wait(page, "document.getElementById('slider').getAttribute('aria-label') === '1년 중 날짜'")
+            assert not text("#value").startswith("한 주 합계")
+            assert "관측 자료 미확인" in text("#answer .later")
+
+            # 방문자 추정치가 없는 날에도 그 날짜의 관측 주차가 있으면 추천을 확인할 수 있다
+            page.goto(base + "?date=2026-12-27&region=47130")
+            wait(page, "document.querySelector('#answer .later')?.textContent.includes('실제 방문 이유를 증명하지 않습니다')")
+            assert "2026-12-27" in text("#answer .later")
+            assert page.locator("#answer .later a").count()
 
             # 지도에서 누르면 바로 답이 바뀐다. 모바일은 지도 위 요약으로 보인다
             answer("2026-01-31", "47130")

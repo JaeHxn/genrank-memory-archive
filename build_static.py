@@ -200,7 +200,12 @@ def match_region(name, regions):
 def build_ai(snapshot, regions):
     topics = {}
     for key, t in snapshot.items():
-        dt.date.fromisoformat(t["week"])
+        edition = dt.date.fromisoformat(t["week"])
+        if edition.isoformat() != t["week"] or edition.weekday() != 6:
+            raise BuildError(f"GenRank 관측 주차는 일요일이어야 합니다: {key}")
+        topic, sep, history = key.partition("@")
+        if sep and (topic not in snapshot or history != t["week"] or history >= snapshot[topic]["week"]):
+            raise BuildError(f"GenRank 보존 주차가 올바르지 않습니다: {key}")
         if not re.fullmatch(r"https://www\.genrank\.com/ko-kr/q/[a-z0-9-]+", t["source"]):
             raise BuildError(f"GenRank 출처 주소 형식 오류: {key}")
         entities = []
@@ -254,14 +259,16 @@ def load_events(regions, ai, path=HERE / "events.json"):
         for topic in e["genrankTopics"]:
             if topic not in ai:
                 raise BuildError(f"{where}: 없는 GenRank 주제 {topic!r}")
-            t = ai[topic]
-            for x in t["entities"]:
-                if x["name"] != e["name"]:
+            for key, t in ai.items():
+                if key.partition("@")[0] != topic:
                     continue
-                if x["code"] not in (None, e["code"]):
-                    raise BuildError(f"{where}: GenRank 항목의 지역이 다릅니다.")
-                joined.append({"topic": topic, "name": x["name"], "models": x["models"], "week": t["week"],
-                               "question": t["question"], "source": t["source"]})
+                for x in t["entities"]:
+                    if x["name"] != e["name"]:
+                        continue
+                    if x["code"] not in (None, e["code"]):
+                        raise BuildError(f"{where}: GenRank 항목의 지역이 다릅니다.")
+                    joined.append({"topic": topic, "name": x["name"], "models": x["models"], "week": t["week"],
+                                   "question": t["question"], "source": t["source"]})
         out.append({**{k: e[k] for k in ("code", "name", "start", "end", "about", "sources")}, "genrank": joined})
     return {"reviewed": doc["reviewed"], "coverage": doc["coverage"], "events": out}
 

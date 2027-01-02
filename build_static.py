@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 import og_image
+from data_layer import SNIPPET_MAX
 
 HERE = Path(__file__).resolve().parent
 SITE = "https://jaehxn.github.io/genrank-memory-archive/"
@@ -107,9 +108,22 @@ def default_date(data):
     return max((d for d, n in counts.items() if n >= 0.98 * max(counts.values())), default=None)
 
 
-def volume_breaks(years):
+def week_totals(years):
+    """core.js weekTotals와 같은 월~일 합계. 7일이 모두 있는 지역·주만 쓴다."""
+    weeks = {}
+    for rows in years.values():
+        for day, code, value in rows:
+            monday = dt.date.fromisoformat(day)
+            monday -= dt.timedelta(monday.weekday())
+            total = weeks.setdefault((monday, code), [0, 0])
+            total[0] += value
+            total[1] += 1
+    return [total for total, n in weeks.values() if n == 7]
+
+
+def volume_breaks(values):
     """절대 규모 보기의 고정 구간(확보된 모든 값의 20/40/60/80% 지점, 유효숫자 2자리)."""
-    values = sorted(v for rows in years.values() for _, _, v in rows)
+    values = sorted(values)
     if not values:
         return []
     out = []
@@ -192,8 +206,14 @@ def build_ai(snapshot, regions):
         entities = []
         for e in t["entities"]:
             m = match_region(e["name"], regions)
+            evidence = e.get("evidence", [])  # 이 항목이 없던 스냅샷은 빈 목록. 이유를 지어내지 않는다.
+            for s in evidence:
+                if s["model"] not in e["models"] or s["position"] not in (None, *e["answer_positions"]) \
+                        or not isinstance(s["text"], str) or e["name"] not in s["text"] or len(s["text"]) > SNIPPET_MAX:
+                    raise BuildError(f"GenRank 답변 문장 오류: {key} {e['name']!r}")
             entities.append({"name": e["name"], "models": e["models"], "positions": e["answer_positions"],
                              "tags": e["reason_tags"], "domains": e["answer_citation_domains"],
+                             "evidence": [{**{k: s[k] for k in ("model", "position", "text")}, "source": t["source"]} for s in evidence],
                              "match": m[0] if m else None, "code": m[1] if m else None})
         topics[key] = {"week": t["week"], "question": t["question"], "source": t["source"], "entities": entities}
     return topics
@@ -370,7 +390,8 @@ def build(db, out, *, allow_empty=False, site=SITE, today=None, snapshot=HERE / 
     manifest = {
         "years": years, "planYear": PLAN_YEAR, "files": files,
         "defaultDate": default_date(data) or f"{years[-1]}-01-01",
-        "defaultRegion": DEFAULT_REGION, "breaks": volume_breaks(raw),
+        "defaultRegion": DEFAULT_REGION, "breaks": volume_breaks(v for rows in raw.values() for _, _, v in rows),
+        "weeklyBreaks": volume_breaks(week_totals(raw)),
         "coverage": {str(y): {"first": min(d), "last": max(d), "days": len(d), "rows": len(raw[y])} for y, d in sorted(data.items())},
     }
     template = (HERE / "static" / "index.html").read_text(encoding="utf-8")

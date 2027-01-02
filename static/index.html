@@ -33,23 +33,27 @@
 <section class="map-card" aria-label="전국 방문 온도 지도">
   <div class="bar">
     <label class="date">날짜 <input id="date" type="date" value="{{DAY}}" min="{{MIN_DAY}}" max="{{MAX_DAY}}" required></label>
-    <fieldset id="years" class="seg"><legend class="sr">연도</legend>{{YEARS}}</fieldset>
     <fieldset id="units" class="seg"><legend class="sr">보기 단위</legend>
       <label><input type="radio" name="unit" value="day" checked><span>일별</span></label>
       <label><input type="radio" name="unit" value="week"><span>주간</span></label>
     </fieldset>
-    <label>지역 검색 <input id="region-search" list="region-list" autocomplete="off"></label>
+    <fieldset id="years" class="seg"><legend class="sr">연도</legend>{{YEARS}}</fieldset>
+    <label class="search">지역 검색 <input id="region-search" list="region-list" autocomplete="off"></label>
     <datalist id="region-list"></datalist>
+  </div>
+  <div class="day"><strong id="day-label">{{DAY_LABEL}}</strong><span id="kind"></span></div>
+  <p id="brief" class="brief"></p>
+  <div class="map-wrap">
+    <svg id="map" viewBox="{{VIEWBOX}}" role="group" aria-label="시군구 지도. 화살표로 이동하고 Enter로 선택합니다.">{{PATHS}}</svg>
     <div class="zoom" role="group" aria-label="지도 확대와 축소">
       <button type="button" id="zoom-in" aria-label="지도 확대">+</button>
       <button type="button" id="zoom-out" aria-label="지도 축소">−</button>
       <button type="button" id="zoom-reset">전체 보기</button>
     </div>
   </div>
-  <div class="day"><strong id="day-label">{{DAY_LABEL}}</strong><span id="kind"></span></div>
-  <svg id="map" viewBox="{{VIEWBOX}}" role="group" aria-label="시군구 지도. 화살표로 이동하고 Enter로 선택합니다.">{{PATHS}}</svg>
+  <p id="legend-basis" class="basis"><span class="rel"><b>색은 상대값.</b> 지역마다 자기 평소와 견준 백분위입니다. 지역끼리의 방문자 수 비교가 아닙니다.</span><span class="abs"><b>색은 절대값.</b> 외지인 방문자 추정 인원입니다. 평소보다 많은지는 나타내지 않습니다.</span></p>
+  <div id="legend" class="legend"></div>
   <div class="map-detail-bar"><p id="hover" class="hover" aria-hidden="true">지역을 누르면 선택됩니다</p><button type="button" id="detail-jump">이유와 근거 보기</button></div>
-  <p id="brief" class="brief"></p>
   <div class="time">
     <button type="button" id="play" aria-pressed="false">▶ 재생</button>
     <div class="track">
@@ -58,7 +62,6 @@
     </div>
     <label class="speed">빠르기 <select id="speed"><option value="600">느리게</option><option value="220" selected>보통</option><option value="80">빠르게</option></select></label>
   </div>
-  <div id="legend" class="legend"></div>
   <p id="status" class="status" role="status">{{STATUS}}</p>
 </section>
 
@@ -83,7 +86,7 @@
   <h3>두 지역 비교</h3>
   <label>비교 지역 <select id="compare-region"><option value="">선택하세요</option></select></label>
   <p id="period-total"></p>
-  <div class="table-scroll"><table>
+  <div class="table-scroll" role="region" aria-label="두 지역 주간 비교표" tabindex="0"><table>
     <thead><tr><th scope="col">월~일</th><th id="compare-name-a" scope="col"></th><th id="compare-name-b" scope="col"></th></tr></thead>
     <tbody id="weekly-comparison"></tbody>
   </table></div>

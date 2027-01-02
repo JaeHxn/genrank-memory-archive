@@ -90,7 +90,14 @@
     }
     return out;
   }
+  // 주는 그 해와 다음 해 자료만 쓴다. 두 연도 객체가 그대로면 지난 결과를 공유하므로 반환값을 고치지 않는다.
+  // 연도 객체를 제자리에서 고쳤다면 invalidateWeekly(store)를 부른다.
+  const weeklyCache = new WeakMap();
+  function invalidateWeekly(store) { weeklyCache.delete(store); }
   function weeklySeries(store, y, code) {
+    if (!weeklyCache.has(store)) weeklyCache.set(store, new Map());
+    const cache = weeklyCache.get(store), key = `${y}:${code}`, hit = cache.get(key);
+    if (hit && hit.now === store[y] && hit.next === store[y + 1]) return hit.weeks;
     const weeks = weeksInYear(y).map(d => ({ start: d, end: addDays(d, 6), cell: weekTotals(store, d, code) }));
     const values = weeks.filter(w => w.cell).map(w => w.cell.value);
     for (const w of weeks) if (w.cell) {
@@ -100,6 +107,7 @@
       w.cell.n = values.length;
       w.cell.plan = false;
     }
+    cache.set(key, { now: store[y], next: store[y + 1], weeks });
     return weeks;
   }
   function weeklyCell(store, d, code) {
@@ -191,6 +199,6 @@
     return out;
   }
 
-  const Core = { eventsOn, median, baselineDates, baseline, afterEvent, explain, LEVELS, WEEK, parse, iso, addDays, yearOf, daysInYear, dayIndex, fromIndex, weekday, inYear, label, shade, level, absStep, planDates, planCell, isPlan, cell, snapshot, weekStart, periodTotal, weekTotals, weeksInYear, weeklySeries, weeklyCell, weeklySnapshot, rank, lastYear, quieter };
+  const Core = { eventsOn, median, baselineDates, baseline, afterEvent, explain, LEVELS, WEEK, parse, iso, addDays, yearOf, daysInYear, dayIndex, fromIndex, weekday, inYear, label, shade, level, absStep, planDates, planCell, isPlan, cell, snapshot, weekStart, periodTotal, weekTotals, weeksInYear, invalidateWeekly, weeklySeries, weeklyCell, weeklySnapshot, rank, lastYear, quieter };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core; else root.Core = Core;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

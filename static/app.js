@@ -2,7 +2,8 @@
 (() => {
   const C = Core, $ = id => document.getElementById(id);
   const boot = JSON.parse($('boot').textContent);
-  const { years, planYear, files, breaks, events } = boot;
+  const { years, planYear, files, events } = boot;
+  const breaks = () => unit === 'week' ? boot.weeklyBreaks : boot.breaks;  // 주간 합계는 하루 구간으로 나누지 않는다
   const allYears = [...years, planYear];
   const paths = [...document.querySelectorAll('#map path')];
   const codes = paths.map(p => p.id.slice(1));
@@ -11,7 +12,7 @@
   const store = {}, failed = new Set(), requested = new Set();
   let ai = null, aiFailed = false, aiUnits = new Set();
   let day = boot.defaultDate, region = boot.defaultRegion, mode = 'popular', unit = 'day';
-  let rows = {}, timer = null, frame = 0, urlTimer = 0, heatKey = '', hoverCode = null;
+  let rows = {}, timer = null, frame = 0, urlTimer = 0, heatKey = '', weeklyKey = '', hoverCode = null;
 
   const num = n => new Intl.NumberFormat('ko-KR', { maximumFractionDigits: n < 100 ? 1 : 0 }).format(n);
   const pctText = p => `백분위 ${Math.round(p)}`;
@@ -28,13 +29,21 @@
     return e;
   }
   const isPlan = d => C.isPlan(d, years);
-  const neededYears = d => {
-    if (unit === 'day') return isPlan(d) ? years : [C.yearOf(d)];
-    const start = C.weekStart(d), y = C.yearOf(start), selectedYear = C.yearOf(d);
-    return [...new Set([selectedYear, y, y + 1, selectedYear + 1])];
-  };
-  const loading = d => neededYears(d).some(y => files[y] && !store[y] && !failed.has(y));
-  const broken = d => neededYears(d).some(y => files[y] && failed.has(y));
+  const pending = y => files[y] && !store[y] && !failed.has(y);
+  // 주의 기준 연도는 월요일이 속한 해다. 첫 자료보다 앞선 주는 첫 해의 차트·슬라이더에 둔다.
+  const weekYear = d => Math.max(years[0], C.yearOf(C.weekStart(d)));
+  const viewYear = d => unit === 'week' ? weekYear(d) : C.yearOf(d);
+  const weekSpan = d => { const start = C.weekStart(d); return [C.yearOf(start), C.yearOf(C.addDays(start, 6))]; };
+  // 주간 백분위는 그 해 마지막 주가 다음 해로 넘어가므로 두 해가 필요하다.
+  const neededYears = d => unit === 'week' ? [weekYear(d), weekYear(d) + 1] : isPlan(d) ? years : [C.yearOf(d)];
+  const nearYears = d => [-42, 0, 42].map(k => C.yearOf(C.addDays(d, k)));
+  const loading = d => neededYears(d).some(pending);
+  const broken = d => (unit === 'week' ? weekSpan(d) : neededYears(d)).some(y => failed.has(y));
+  const weekGap = d => weekSpan(d).some(y => failed.has(y)) ? '불러오지 못함' : weekSpan(d).some(pending) ? '불러오는 중' : '미확인';
+  // 슬라이더 한 칸은 일별 보기에서 하루, 주간 보기에서 한 주(월요일)다.
+  const stepCount = y => unit === 'week' ? C.weeksInYear(y).length : C.daysInYear(y);
+  const stepDay = (y, i) => unit === 'week' ? C.weeksInYear(y)[i] : C.fromIndex(y, i);
+  const stepOf = d => unit === 'week' ? C.weeksInYear(viewYear(d)).indexOf(C.weekStart(d)) : C.dayIndex(d);
   const get = (d, code) => C.cell(store, d, code, years);
   const dateText = d => `${+d.slice(0, 4)}년 ${+d.slice(5, 7)}월 ${+d.slice(8)}일`;
   const weekLabel = start => {
@@ -55,12 +64,11 @@
       if (b[0] === 0x1f && b[1] === 0x8b) buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       store[y] = JSON.parse(new TextDecoder().decode(buf)).days;
     } catch { failed.add(y); }
-    heatKey = '';
+    heatKey = weeklyKey = '';
     render();
   }
-  function ensureYears(d) {
-    for (const y of neededYears(d)) if (files[y] && !requested.has(y)) loadYear(y);
-  }
+  const fetchYears = d => [...new Set([...neededYears(d), ...nearYears(d), weekYear(d), weekYear(d) + 1])].filter(y => files[y]);
+  function ensureYears(d) { fetchYears(d).forEach(loadYear); }
   async function loadAI() {
     try {
       const res = await fetch('genrank.json');
@@ -84,15 +92,16 @@
   }
 
   function render() {
-    const y = C.yearOf(day), i = C.dayIndex(day);
+    const y = viewYear(day), stepLabel = unit === 'week' ? `${weekLabel(C.weekStart(day))} 한 주` : C.label(day);
     rows = unit === 'week' ? C.weeklySnapshot(store, day, codes) : C.snapshot(store, day, codes, years);
-    $('slider').max = C.daysInYear(y) - 1;
-    $('slider').value = i;
-    $('slider').setAttribute('aria-valuetext', C.label(day));
+    $('slider').max = stepCount(y) - 1;
+    $('slider').value = Math.max(0, stepOf(day));
+    $('slider').setAttribute('aria-label', unit === 'week' ? '1년 중 주' : '1년 중 날짜');
+    $('slider').setAttribute('aria-valuetext', stepLabel);
     if (document.activeElement !== $('date') || $('date').validity.valid) $('date').value = day;
-    $('day-label').textContent = unit === 'week' ? `${weekLabel(C.weekStart(day))} 한 주` : C.label(day);
+    $('day-label').textContent = stepLabel;
     $('kind').textContent = unit === 'week'
-      ? (rows[region] ? '완성된 월~일 방문자 추정값 합계' : loading(day) ? '주간 자료를 불러오는 중입니다.' : '이 지역의 완성된 주간 자료는 미확인입니다.')
+      ? (rows[region] ? '완성된 월~일 방문자 추정값 합계' : broken(day) ? '주간 자료를 불러오지 못했습니다.' : loading(day) ? '주간 자료를 불러오는 중입니다.' : '이 지역의 완성된 주간 자료는 미확인입니다.')
       : isPlan(day) ? '과거 같은 시기 평균으로 본 참고값, 실측 아님' : '';
     for (const r of document.querySelectorAll('input[name=year]')) r.checked = +r.value === y;
     for (const r of document.querySelectorAll('input[name=unit]')) r.checked = r.value === unit;
@@ -102,12 +111,12 @@
   }
 
   function renderMap() {
-    const vol = mode === 'volume' && breaks.length > 0;
+    const vol = mode === 'volume' && breaks().length > 0;
     const hits = mode === 'hidden' ? new Set(C.rank(rows, 'hidden', names, aiUnits).map(r => r.code)) : null;
     $('map').classList.toggle('candidates', !!(hits && hits.size));
     for (let k = 0; k < paths.length; k++) {
       const p = paths[k], c = rows[codes[k]];
-      const s = c && !vol ? C.shade(c.pct) : null, v = c && vol ? C.absStep(c.value, breaks) : null;
+      const s = c && !vol ? C.shade(c.pct) : null, v = c && vol ? C.absStep(c.value, breaks()) : null;
       if (s == null) p.removeAttribute('data-s'); else p.setAttribute('data-s', s);
       if (v == null) p.removeAttribute('data-v'); else p.setAttribute('data-v', v);
       p.classList.toggle('on', codes[k] === region);
@@ -132,10 +141,11 @@
   }
   let legendFor = null;
   function renderLegend(vol) {
-    if (legendFor === vol) return;
-    legendFor = vol;
+    const cuts = vol ? breaks() : null;
+    if (legendFor === (cuts || 'temperature')) return;
+    legendFor = cuts || 'temperature';
     const items = vol
-      ? breaks.concat(null).map((b, k) => [[`a${k}`], k === 0 ? `${num(breaks[0])}명 미만` : b === null ? `${num(breaks[k - 1])}명 이상` : `${num(breaks[k - 1])}명~`])
+      ? cuts.concat(null).map((b, k) => [[`a${k}`], k === 0 ? `${num(cuts[0])}명 미만` : b === null ? `${num(cuts[k - 1])}명 이상` : `${num(cuts[k - 1])}명~`])
       : C.LEVELS.map((l, k) => [[`c${2 * k}`, `c${2 * k + 1}`], `${l} ${k * 25}~${k * 25 + 25}`]);
     $('legend').replaceChildren(...[...items, [['none'], vol ? '미확인' : '미확인 / 비교 자료 부족']].map(([cls, label]) => {
       const s = el('span'); s.append(...cls.map(c => el('i', null, { class: c })), label); return s;
@@ -152,11 +162,11 @@
     $('mode-note').textContent = unit === 'week' && mode === 'hidden'
       ? 'AI 답변에 같은 시군구 이름이 나왔고, 이 주의 방문 합계가 완성된 주 중 하위 25% 이내인 곳입니다.'
       : unit === 'week' && mode === 'volume'
-        ? '한 주 외지인 방문자 추정값 합계가 큰 순서입니다. 지도 색도 방문 규모로 바뀝니다.'
+        ? '한 주 외지인 방문자 추정값 합계가 큰 순서입니다. 지도 색도 한 주 합계 규모로 바뀝니다.'
         : NOTES[mode];
     const list = C.rank(rows, mode, names, aiUnits).slice(0, 10);
     if (!list.length) {
-      const why = loading(day) ? '자료를 불러오는 중입니다.' : mode === 'hidden' && Object.keys(rows).length ? '이 기간에는 두 조건을 모두 만족하는 곳이 없습니다. 날짜를 옮겨 보세요.' : '이 기간에 비교할 수 있는 자료가 없습니다.';
+      const why = loading(day) ? '자료를 불러오는 중입니다.' : broken(day) ? '자료를 불러오지 못했습니다. 새로고침해 주세요.' : mode === 'hidden' && Object.keys(rows).length ? '이 기간에는 두 조건을 모두 만족하는 곳이 없습니다. 날짜를 옮겨 보세요.' : '이 기간에 비교할 수 있는 자료가 없습니다.';
       $('ranking').replaceChildren(el('li', why, { class: 'none' }));
       return;
     }
@@ -173,7 +183,7 @@
     if (document.activeElement !== $('region-search')) $('region-search').value = names[region];
     $('name').textContent = names[region];
     $('value').textContent = c ? `${unit === 'week' ? '한 주 합계 ' : ''}${c.plan ? '약 ' : ''}${num(c.value)}명` : '미확인';
-    $('level').textContent = !c ? (loading(day) ? '자료를 불러오는 중입니다.' : unit === 'week' ? '완성된 주간 방문자 추정 자료 미확인. 0명을 뜻하지 않습니다.' : '방문자 추정 자료 미확인. 0명을 뜻하지 않습니다.')
+    $('level').textContent = !c ? (broken(day) ? '자료를 불러오지 못했습니다. 0명을 뜻하지 않습니다.' : loading(day) ? '자료를 불러오는 중입니다.' : unit === 'week' ? '완성된 주간 방문자 추정 자료 미확인. 0명을 뜻하지 않습니다.' : '방문자 추정 자료 미확인. 0명을 뜻하지 않습니다.')
       : unit === 'week' ? `평일 합계 ${num(c.weekdays)}명 · 주말 합계 ${num(c.weekend)}명 · 하루 평균 ${num(c.average)}명 · ${c.pct === null ? `완성된 주 ${c.n}주로 비교 자료 부족` : `${C.level(c.pct)} · 완성된 주 ${c.n}주 중 ${pctText(c.pct)}`}`
       : c.pct === null ? '방문 추정값은 있지만 비교할 확보일이 부족합니다.'
       : c.plan ? `${C.level(c.pct)} · 과거 ${c.n}일 평균 ${pctText(c.pct)}`
@@ -186,7 +196,7 @@
 
   // ---------- 왜 많았나/적었나 ----------
   // 연초·연말은 비교 기간이 해를 넘으므로 이웃 연도 파일까지 받은 뒤에 계산한다.
-  const missingYears = d => [...new Set([-42, 0, 42].map(k => C.yearOf(C.addDays(d, k))))].filter(y => files[y] && !store[y]);
+  const missingYears = d => nearYears(d).filter(y => files[y] && !store[y]);
   const signed = n => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
   const link = (text, href) => el('a', text, { href, target: '_blank', rel: 'noopener' });
   function part(kind, label, ...body) {
@@ -200,12 +210,25 @@
     return part('fact', '확인된 일정', `${e.name}, ${C.label(e.start)} ~ ${C.label(e.end)}. ${e.about}.`, src,
       ...e.sources.filter(s => s.note).map(s => el('p', s.note, { class: 'meta' })));
   }
+  // 저장본의 위치 목록은 모델과 짝지어져 있지 않고 작은 순으로 정렬돼 있다.
+  const positionText = e => e.positions && e.positions.length ? `답변 속 등장 위치: ${e.positions.join(', ')}번째 (작은 순, 공식 순위 아님)` : '';
+  // evidence = [{model, position, text, source}]: 원문 주소가 GenRank인 것만 답변 일부로 보여 준다.
+  function aiDetail(e) {
+    const out = positionText(e) ? [el('p', positionText(e), { class: 'meta' })] : [];
+    for (const v of (Array.isArray(e.evidence) ? e.evidence : []).filter(v => v && typeof v.text === 'string' && v.text.trim() && /^https:\/\/www\.genrank\.com\//.test(v.source)).slice(0, 2)) {
+      const p = el('p', `답변 일부${v.model ? ` (${v.model})` : ''}: “${v.text}” `, { class: 'meta' });
+      p.append(link('출처', v.source));
+      out.push(p);
+    }
+    return out;
+  }
   function aiPart(e) {
     if (!e.genrank.length) return part('later', 'GenRank AI 추천', `검토한 질문의 저장된 GenRank 답변에서 ‘${e.name}’와 정확히 같은 이름은 미확인입니다.`);
-    return part('later', `GenRank AI 추천 (${e.genrank[0].week} 주차 조사)`, ...e.genrank.map(g => {
+    return part('later', `GenRank AI 추천 (${e.genrank[0].week} 주차 조사)`, ...e.genrank.flatMap(g => {
       const p = el('p', `“${g.question}”에 AI ${g.models.length}종이 ‘${g.name}’ 언급: ${g.models.join(', ')} · ${g.week} 주차. `);
       p.append(link('GenRank 원문 답변', g.source));
-      return p;
+      const saved = ai && ai[g.topic] && ai[g.topic].entities.find(x => x.name === g.name);
+      return [p, ...(saved ? aiDetail(saved) : [])];
     }), el('p', 'GenRank에서 수집한 별도 주차의 AI 추천이며, 그날 방문이 늘거나 준 이유를 증명하지 않습니다.', { class: 'meta' }));
   }
   function regionAIPart() {
@@ -213,10 +236,10 @@
     const hits = [];
     for (const t of Object.values(ai)) for (const e of t.entities) if (e.code === region && e.match === 'unit') hits.push([t, e]);
     if (!hits.length) return part('later', 'GenRank AI 지역 맥락', '저장된 질문에서 이 시군구와 정확히 연결되는 추천은 미확인입니다.');
-    const refs = hits.sort((a, b) => b[1].models.length - a[1].models.length).slice(0, 3).map(([t, e]) => {
+    const refs = hits.sort((a, b) => b[1].models.length - a[1].models.length).slice(0, 3).flatMap(([t, e]) => {
       const p = el('p', `“${t.question}”에서 ‘${e.name}’를 AI ${e.models.length}종이 언급 · ${t.week} 주차. `);
       p.append(link('GenRank 원문 답변', t.source));
-      return p;
+      return [p, ...aiDetail(e)];
     });
     return part('later', 'GenRank AI 지역 맥락 (일자별 원인 미확인)', ...refs,
       el('p', '이 답변은 장소에 대한 추천 맥락입니다. GenRank 읽기 API에서 해당 날짜의 증감 원인을 새로 질문할 수 없으며, 실제 방문 이유를 증명하지 않습니다.', { class: 'meta' }));
@@ -225,7 +248,8 @@
     if (unit === 'week') {
       const c = rows[region], start = C.weekStart(day), end = C.addDays(start, 6);
       const known = events.filter(e => e.code === region && e.start <= end && e.end >= start);
-      const lead = loading(day) ? '주간 방문자 자료를 불러오는 중입니다.'
+      const lead = broken(day) ? '이 주의 방문자 자료를 불러오지 못했습니다. 새로고침해 주세요. 0명이라는 뜻이 아닙니다.'
+        : loading(day) ? '주간 방문자 자료를 불러오는 중입니다.'
         : !c ? '이 주의 방문자 합계는 미확인이라 많았는지 적었는지 알 수 없습니다. 0명이라는 뜻이 아닙니다.'
         : c.pct === null ? `한 주 추정 방문자 합계는 ${num(c.value)}명이지만 완성된 비교 주가 부족합니다. 방문 이유는 확인되지 않았습니다.`
         : `한 주 추정 방문자 합계는 ${num(c.value)}명으로, 완성된 ${c.n}주 중 ${pctText(c.pct)}입니다. 방문이 많거나 적었던 이유는 확인되지 않았습니다.`;
@@ -285,7 +309,7 @@
   function renderWhy() {
     const box = $('why-visit'), c = rows[region], y = C.yearOf(day), out = [];
     if (unit === 'week') {
-      if (!c) out.push(el('p', loading(day) ? '주간 자료를 불러오는 중입니다.' : '월~일 중 하루 이상 자료가 없어 이 주의 합계는 미확인입니다. 방문자가 0명이라는 뜻이 아닙니다.'));
+      if (!c) out.push(el('p', broken(day) ? '자료 파일을 불러오지 못해 회색으로 표시했습니다. 방문자가 0명이라는 뜻이 아닙니다.' : loading(day) ? '주간 자료를 불러오는 중입니다.' : '월~일 중 하루 이상 자료가 없어 이 주의 합계는 미확인입니다. 방문자가 0명이라는 뜻이 아닙니다.'));
       else if (c.pct === null) out.push(el('p', `완성된 주가 ${c.n}주라 백분위를 계산하기에 부족해 회색입니다. 비교에는 최소 10주가 필요합니다.`));
       else {
         out.push(el('p', `${names[region]}의 월요일 기준 ${C.yearOf(c.start)}년 완성된 ${c.n}주를 비교한 결과, 이 주 합계 ${num(c.value)}명은 ${pctText(c.pct)}이며 ‘${C.level(c.pct)}’ 색입니다.`));
@@ -315,7 +339,7 @@
         out.push(el('p', `이 지역의 중간값은 하루 ${num((vals[Math.floor((vals.length-1)/2)] + vals[Math.floor(vals.length/2)]) / 2)}명, 이날은 ${num(c.value)}명입니다. 다른 지역과 견준 값이 아닙니다.`));
       }
     }
-    if (c && mode === 'volume') out.unshift(el('p', `지금 지도는 방문 규모 보기라, 추정 ${num(c.value)}명이 속한 구간의 파란색입니다. 아래는 기본 온도 색의 이유입니다.`));
+    if (c && mode === 'volume') out.unshift(el('p', `지금 지도는 방문 규모 보기라, ${unit === 'week' ? '한 주 합계 ' : ''}추정 ${num(c.value)}명이 속한 구간의 파란색입니다. 아래는 기본 온도 색의 이유입니다.`));
     box.replaceChildren(...out);
     renderWhyAI();
   }
@@ -335,6 +359,7 @@
       const li = el('li');
       li.append(el('b', e.name), `: “${t.question}”에 AI ${e.models.length}종이 언급`);
       li.append(el('span', `${e.models.join(', ')} · ${t.week} 주차`, { class: 'meta' }));
+      li.append(...aiDetail(e));
       if (e.tags.length) li.append(el('span', `이름과 함께 나온 말: ${e.tags.join(', ')}`, { class: 'meta' }));
       if (e.domains.length) li.append(el('span', `답변 전체가 인용한 곳: ${e.domains.slice(0, 4).join(', ')}${e.domains.length > 4 ? ` 외 ${e.domains.length - 4}곳` : ''}`, { class: 'meta' }));
       li.append(el('a', 'GenRank 원문 답변', { href: t.source, target: '_blank', rel: 'noopener' }));
@@ -387,7 +412,11 @@
     } else q.replaceChildren();
   }
   function renderWeekly() {
-    const y = C.yearOf(day), series = C.weeklySeries(store, y, region);
+    const y = weekYear(day), now = C.weekStart(day), other = $('compare-region').value, key = `${now}/${region}/${other}`;
+    if (key === weeklyKey) return;
+    weeklyKey = key;
+    const series = C.weeklySeries(store, y, region);
+    const cellText = w => !w.cell ? weekGap(w.start) : `${num(w.cell.value)}명 · ${w.cell.pct === null ? '백분위 미확인' : pctText(w.cell.pct)}`;
     const max = Math.max(0, ...series.filter(w => w.cell).map(w => w.cell.value));
     const width = 324 / Math.max(1, series.length);
     const bars = [];
@@ -395,33 +424,63 @@
       if (!w.cell) return;
       const h = max ? w.cell.value / max * 90 : 0;
       const r = svg('rect', { x: i * width, y: 95 - h, width: Math.max(1, width - 1), height: h, class: 'bar' });
-      r.append(svg('title', {}, `${weekLabel(w.start)}: ${num(w.cell.value)}명${w.cell.pct === null ? ', 백분위 미확인' : `, ${pctText(w.cell.pct)}`}`));
+      r.append(svg('title', {}, `${weekLabel(w.start)}: ${cellText(w)}`));
       bars.push(r);
     });
+    const at = series.findIndex(w => w.start === now);
+    if (at >= 0) bars.push(svg('rect', { x: at * width, y: 97, width, height: 3, fill: '#b4551d' }));  // 선택한 주
     $('weekly-chart').replaceChildren(...bars);
     $('weekly-chart').setAttribute('aria-label', `${y}년 월요일 기준 주간 방문 합계. 자세한 내용은 아래 텍스트 목록 참조`);
-    $('weekly-text').replaceChildren(...series.map(w => el('li', `${weekLabel(w.start)}: ${w.cell ? `${num(w.cell.value)}명 · ${w.cell.pct === null ? '백분위 미확인' : pctText(w.cell.pct)}` : '미확인'}`)));
+    $('weekly-text').replaceChildren(...series.map(w => el('li', `${weekLabel(w.start)}: ${cellText(w)}`)));
 
-    const other = $('compare-region').value;
     $('compare-name-a').textContent = other ? names[region] : '';
     $('compare-name-b').textContent = other ? names[other] : '';
     if (!other || !Object.hasOwn(pathOf, other)) {
       $('weekly-comparison').replaceChildren();
       $('period-total').textContent = '';
+      if ($('weekly-compare-chart')) $('weekly-compare-chart').replaceChildren();
       return;
     }
     const otherSeries = C.weeklySeries(store, y, other);
     $('weekly-comparison').replaceChildren(...series.map((w, i) => {
       const tr = el('tr');
       tr.append(el('th', weekLabel(w.start), { scope: 'row' }),
-        el('td', w.cell ? `${num(w.cell.value)}명` : '미확인'),
-        el('td', otherSeries[i].cell ? `${num(otherSeries[i].cell.value)}명` : '미확인'));
+        el('td', cellText(w)), el('td', cellText(otherSeries[i])));
       return tr;
     }));
-    const start = `${y}-01-01`, end = `${y}-12-31`;
-    const a = C.periodTotal(store, start, end, region), b = C.periodTotal(store, start, end, other);
-    const totalText = value => value === null ? '미확인' : `${num(value)}명`;
-    $('period-total').textContent = `${y}년 1월 1일~12월 31일 합계: ${names[region]} ${totalText(a)} · ${names[other]} ${totalText(b)}. 하루라도 결측이면 미확인입니다.`;
+    renderWeeklyPair(y, series, otherSeries, other);
+    const both = series.map((w, i) => [w, otherSeries[i]]).filter(([a, b]) => a.cell && b.cell);
+    const total = k => num(both.reduce((s, pair) => s + pair[k].cell.value, 0));
+    $('period-total').textContent = both.length
+      ? `두 지역 모두 완성된 ${both.length}주 합계 (${dateText(both[0][0].start)} ~ ${dateText(both.at(-1)[0].end)} 중 완성된 주만): ${names[region]} ${total(0)}명 · ${names[other]} ${total(1)}명. ${y}년 월요일 기준 ${series.length}주 중 ${series.length - both.length}주는 한쪽 이상 자료가 없어 뺐습니다. 백분위는 각 지역의 완성된 주끼리 비교한 값이며, 같은 사람이 여러 날 잡힐 수 있어 실제 인원수가 아닙니다.`
+      : `${y}년에는 두 지역 모두 완성된 주가 ${series.some(w => weekGap(w.start) === '불러오지 못함') ? '없습니다. 자료를 불러오지 못했습니다.' : series.some(w => weekGap(w.start) === '불러오는 중') ? '아직 없습니다. 자료를 불러오는 중입니다.' : '없어 합계를 내지 않았습니다.'}`;
+  }
+  // 두 지역을 0부터 시작하는 같은 축에 그린다. 자료가 없는 주는 선을 끊는다.
+  function renderWeeklyPair(y, a, b, other) {
+    let box = $('weekly-compare-chart');
+    if (!box) {
+      box = svg('svg', { id: 'weekly-compare-chart', viewBox: '0 0 324 130', width: '100%', role: 'img' });
+      $('period-total').before(box);
+    }
+    const max = Math.max(0, ...[...a, ...b].filter(w => w.cell).map(w => w.cell.value));
+    const line = (series, attrs) => {
+      let d = '', joined = false;
+      series.forEach((w, i) => {
+        if (!w.cell) { joined = false; return; }
+        const at = `${((i + 0.5) * 324 / series.length).toFixed(1)} ${(max ? 124 - w.cell.value / max * 90 : 124).toFixed(1)}`;
+        d += joined ? `L${at}` : `M${at}h0`;  // h0: 홀로 떨어진 주도 점으로 보인다
+        joined = true;
+      });
+      return svg('path', { d, fill: 'none', 'stroke-width': 2, 'stroke-linecap': 'round', ...attrs });
+    };
+    const A = { stroke: '#244638' }, B = { stroke: '#3d7694', 'stroke-dasharray': '4 3' };
+    const mark = (row, attrs) => svg('line', { x1: 0, x2: 18, y1: row, y2: row, 'stroke-width': 2, ...attrs });
+    box.setAttribute('aria-label', `${y}년 ${names[region]}와 ${names[other]}의 주간 방문 합계, 같은 축. 수치는 아래 표 참조`);
+    box.replaceChildren(
+      mark(6, A), svg('text', { x: 22, y: 9 }, names[region]), mark(18, B), svg('text', { x: 22, y: 21 }, names[other]),
+      svg('text', { x: 324, y: 31, 'text-anchor': 'end' }, max ? `최대 ${num(max)}명` : '자료 없음'),
+      svg('line', { x1: 0, x2: 324, y1: 34, y2: 34, stroke: '#d9d6c8' }), svg('line', { x1: 0, x2: 324, y1: 124, y2: 124, stroke: '#56645b' }),
+      line(a, A), line(b, B));
   }
 
   function renderTopic() {
@@ -433,6 +492,7 @@
       const li = el('li');
       li.append(e.code ? el('button', e.name, { type: 'button', 'data-code': e.code }) : el('b', e.name));
       li.append(el('span', `AI ${e.models.length}종 · ${e.match === 'unit' ? names[e.code] : e.match === 'place' ? `${names[e.code]}의 장소·행사` : '시군구 연결 미확인'}`));
+      if (positionText(e)) li.append(el('span', positionText(e)));
       return li;
     }));
   }
@@ -444,14 +504,14 @@
     $('status').setAttribute('aria-live', 'polite');
   }
   function step() {
-    const y = C.yearOf(day), i = C.dayIndex(day);
-    if (i + 1 >= C.daysInYear(y)) { stop(); return; }
-    setDay(C.fromIndex(y, i + 1));
+    const y = viewYear(day), i = stepOf(day);
+    if (i + 1 >= stepCount(y)) { stop(); return; }
+    setDay(stepDay(y, i + 1));
     timer = setTimeout(step, +$('speed').value);
   }
   function play() {
-    const y = C.yearOf(day);
-    if (C.dayIndex(day) + 1 >= C.daysInYear(y)) setDay(C.fromIndex(y, 0));
+    const y = viewYear(day);
+    if (stepOf(day) + 1 >= stepCount(y)) setDay(stepDay(y, 0));
     $('play').textContent = 'Ⅱ 정지'; $('play').setAttribute('aria-pressed', 'true');
     $('status').setAttribute('aria-live', 'off');  // 재생 중 화면낭독기에 매일 읽히지 않게 한다
     timer = setTimeout(step, +$('speed').value);
@@ -500,9 +560,13 @@
   $('zoom-reset').addEventListener('click', () => setView(...full));
 
   // ---------- 입력 ----------
-  $('slider').addEventListener('input', e => { if (timer) stop(); setDay(C.fromIndex(C.yearOf(day), +e.target.value)); });
+  $('slider').addEventListener('input', e => { if (timer) stop(); setDay(stepDay(viewYear(day), +e.target.value)); });
   $('date').addEventListener('input', e => { if (e.target.value) { if (timer) stop(); setDay(e.target.value); } });
-  $('years').addEventListener('change', e => setDay(C.inYear(day, +e.target.value)));
+  $('years').addEventListener('change', e => {
+    const y = +e.target.value;
+    // 주간에서 날짜만 옮기면 1월 1일 무렵 주가 전년도로 되돌아가므로 같은 번째 주로 옮긴다.
+    setDay(unit === 'week' ? stepDay(y, Math.min(Math.max(0, stepOf(day)), stepCount(y) - 1)) : C.inYear(day, y));
+  });
   $('modes').addEventListener('change', e => { mode = e.target.value; schedule(); });
   $('units').addEventListener('change', e => {
     if (e.target.name !== 'unit' || !['day', 'week'].includes(e.target.value)) return;
@@ -583,6 +647,6 @@
   render();
   loadAI();
   // 보고 있는 연도를 먼저, 나머지는 이어서 받는다.
-  const first = neededYears(day);
-  Promise.all(first.filter(y => files[y]).map(loadYear)).then(() => years.filter(y => files[y] && !first.includes(y)).forEach(loadYear));
+  const first = fetchYears(day);
+  Promise.all(first.map(loadYear)).then(() => years.filter(y => files[y] && !first.includes(y)).forEach(loadYear));
 })();

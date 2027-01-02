@@ -15,10 +15,14 @@ SOURCE="https://www.genrank.com/ko-kr/q/"
 DATALAB="https://apis.data.go.kr/B551011/DataLabService/locgoRegnVisitrDDList"
 TOUR="https://apis.data.go.kr/B551011/KorService2/searchFestival2"
 GEN="https://www.genrank.com/api/v2"
+SNIPPET_MAX=120
+REASONS={"역사·문화":("역사","문화","유적","한옥","유네스코"),"바다":("바다","해변","해수욕장","해안"),"자연·산책":("자연","산책","숲","산행"),"미식":("음식","맛집","먹거리","시장"),"계절 체험":("벚꽃","눈꽃","축제","단풍","스키")}
 LOCK=threading.Lock()
 cache={}
 def read_json(url,headers=None):
-    with urlopen(Request(url,headers=headers or {}),timeout=10) as r:
+    request=Request(url)
+    for k,v in (headers or {}).items(): request.add_unredirected_header(k,v)  # never forward the key to a redirect target
+    with urlopen(request,timeout=10) as r:
         return json.load(r)
 
 def cached(key, ttl, fn):
@@ -130,20 +134,27 @@ def genrank(topic):
         for response in raw["responses"]:
             if response.get("status")!="ok": continue
             model=str(response["model_id"])
+            names={str(e["name"]) for e in response.get("entities",[])}
+            text=re.sub(r"\[([^\]]*)\]\([^)\s]*\)|[*`]",r"\1",str(response.get("response_text") or ""))
+            sentences=[s.strip(" \t#>-•") for s in re.split(r"[\r\n]+|(?<=[.!?])\s+",text)]
             for entity in response.get("entities",[]):
                 if entity.get("role")!="answer": continue
                 name=str(entity["name"])
-                row=rows.setdefault(name,{"name":name,"models":set(),"positions":[],"reasons":set(),"domains":set()})
-                row["models"].add(models.get(model,model))
-                for sentence in re.split(r"[`r`n.!?]+",str(response.get("response_text",""))):
+                row=rows.setdefault(name,{"name":name,"models":set(),"positions":[],"reasons":set(),"evidence":{},"domains":set()})
+                label=models.get(model,model); row["models"].add(label)
+                rank=entity.get("rank"); position=rank if type(rank) is int and rank>0 else None
+                if position: row["positions"].append(position)
+                for sentence in sentences:
                     if name not in sentence: continue
-                    for label,words in {"역사·문화":("역사","문화","유적","한옥","유네스코"),"바다":("바다","해변","해수욕장","해안"),"자연·산책":("자연","산책","숲","산행"),"미식":("음식","맛집","먹거리","시장"),"계절 체험":("벚꽃","눈꽃","축제","단풍","스키")}.items():
-                        if any(w in sentence for w in words): row["reasons"].add(label)
+                    tags={t for t,words in REASONS.items() if any(w in sentence for w in words)}
+                    row["reasons"]|=tags
+                    # First matching sentence per model (markdown removed), only when it names no other entity of that answer.
+                    if not tags or label in row["evidence"] or any(o in sentence and o not in name for o in names): continue
+                    short=sentence if len(sentence)<=SNIPPET_MAX else sentence[:SNIPPET_MAX-1]+"…"
+                    if name in short: row["evidence"][label]={"model":label,"position":position,"text":short}
                 for citation in response.get("citations",[]):
                     if citation.get("domain"): row["domains"].add(str(citation["domain"]))
-                rank=entity.get("rank")
-                if type(rank) is int and rank>0: row["positions"].append(rank)
-        out=[{"name":r["name"],"models":sorted(r["models"]),"answer_positions":sorted(r["positions"]),"reason_tags":sorted(r["reasons"]),"answer_citation_domains":sorted(r["domains"])} for r in rows.values()]
+        out=[{"name":r["name"],"models":sorted(r["models"]),"answer_positions":sorted(r["positions"]),"reason_tags":sorted(r["reasons"]),"evidence":[v for _,v in sorted(r["evidence"].items())],"answer_citation_domains":sorted(r["domains"])} for r in rows.values()]
         out.sort(key=lambda r:(-len(r["models"]),r["name"]))
         return {"week":week,"question":raw["question"]["text"],"source":SOURCE+slug,"entities":out,"snapshot":False}
     return cached("ai:"+topic,86400,fetch)

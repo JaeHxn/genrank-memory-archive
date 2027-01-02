@@ -78,8 +78,25 @@ test('주간 백분위는 완성 주 10개 이상, 공동값은 중간 순위', 
   }
   assert.equal(C.weeklyCell(store, starts[0], 'a').pct, 10);
   delete store[2026][C.addDays(starts[9], 1)];
+  C.invalidateWeekly(store);  // 연도 객체를 제자리에서 고쳤을 때만 필요하다
   assert.equal(C.weeklyCell(store, starts[0], 'a').pct, null);
   assert.equal(C.weeklyCell(store, starts[9], 'a'), null);
+});
+
+test('주간 계산은 재사용하고, 그 해나 다음 해 자료가 새로 들어오면 다시 계산한다', () => {
+  const start = '2025-12-29', store = {};
+  const load = y => Object.fromEntries(Array.from({ length: 7 }, (_, i) => C.addDays(start, i))
+    .filter(d => C.yearOf(d) === y).map(d => [d, { a: [1, null, 1], b: [2, null, 1] }]));
+  const last = code => C.weeklySeries(store, 2025, code).at(-1).cell;
+  assert.equal(last('a'), null);
+  store[2025] = load(2025);
+  assert.equal(last('a'), null);
+  store[2026] = load(2026);
+  assert.deepEqual([last('a').value, last('b').value], [7, 14]);
+  assert.equal(C.weeklySeries(store, 2025, 'a'), C.weeklySeries(store, 2025, 'a'));
+  assert.equal(C.weeklySeries({ ...store, 2026: {} }, 2025, 'a').at(-1).cell, null);
+  store[2025] = {};
+  assert.equal(last('a'), null);
 });
 
 test('전년 비교와 더 여유로운 날', () => {

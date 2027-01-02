@@ -1,10 +1,12 @@
 """정적 빌드 테스트. 임시 폴더의 시험용 DB만 쓰며 배포 자료에는 영향을 주지 않는다."""
-import datetime as dt, gzip, hashlib, json, re, sqlite3, struct, tempfile, unittest
+import datetime as dt, gzip, hashlib, io, json, os, re, sqlite3, struct, tempfile, unittest
 from contextlib import closing
 from html.parser import HTMLParser
 from pathlib import Path
+from unittest.mock import patch
 
 import build_static as b
+import data_layer
 
 HERE = Path(__file__).resolve().parent
 TODAY = dt.date(2026, 12, 30)
@@ -67,6 +69,60 @@ class StaticBuild(unittest.TestCase):
         self.assertEqual(full["2026-01-01"]["47130"][1], 1.25)
         self.assertEqual(full["2026-02-09"]["47130"][1], 98.75)
 
+    def test_week_totals_use_complete_monday_weeks_only(self):
+        days = [(dt.date(2025, 12, 29) + dt.timedelta(i)).isoformat() for i in range(14)]
+        years = {}
+        for i, d in enumerate(days):
+            years.setdefault(int(d[:4]), []).append((d, "47130", 10.0))
+            if i != 9:  # 둘째 주에 하루가 빠진 지역
+                years[int(d[:4])].append((d, "11110", 20.0))
+        self.assertEqual(sorted(b.week_totals(years)), [70, 70, 140])
+        self.assertEqual(list(b.week_totals({2026: [("2026-01-01", "47130", 5.0)]})), [])
+        self.assertEqual(b.volume_breaks([]), [])
+
+    def test_ai_snippets_are_optional_and_checked(self):
+        entity = {"name": "경주", "models": ["모델A"], "answer_positions": [2, 5], "reason_tags": [], "answer_citation_domains": []}
+        regions = b.load_regions()
+
+        def build(**extra):
+            return b.build_ai({"cities": {"week": "2026-12-27", "question": "q", "source": "https://www.genrank.com/ko-kr/q/x",
+                                          "entities": [{**entity, **extra}]}}, regions)["cities"]["entities"][0]
+
+        self.assertEqual((build()["evidence"], build()["positions"]), ([], [2, 5]))
+        good = {"model": "모델A", "position": 2, "text": "경주는 역사 도시입니다."}
+        self.assertEqual(build(evidence=[good, {**good, "position": None}])["evidence"],
+                         [{**good, "position": p, "source": "https://www.genrank.com/ko-kr/q/x"} for p in (2, None)])
+        for bad in ({"model": "모델B"}, {"position": 3}, {"text": "역사 도시"}, {"text": "경주" * 200}, {"text": None}):
+            with self.assertRaises(b.BuildError, msg=bad):
+                build(evidence=[{**good, **bad}])
+
+    def test_genrank_snippets_quote_only_the_named_entity_and_model(self):
+        def answer(model, text, names):
+            return {"status": "ok", "model_id": model, "response_text": text,
+                    "entities": [{"name": n, "rank": i + 1, "role": "answer"} for i, n in enumerate(names)]}
+        raw = {"week_start": "2026-12-27", "question": {"text": "q"},
+               "models": [{"model_id": "1", "name": "모델A"}, {"model_id": "2", "name": "모델B"}],
+               "responses": [answer("1", "1. **경주**: 유적이 많은 [역사](https://x.example/a.b) 도시\n2. 강릉\n바다가 좋습니다.\n경주와 부산은 음식이 좋다.",
+                                    ["경주", "강릉", "부산"]),
+                             answer("2", "경주는 3.5km 산책로가 있습니다. 경주 추천!", ["경주"]),
+                             answer("2", "강릉 해변 " + "가" * 300, ["강릉"])]}
+        with patch.dict(os.environ, {"GENRANK_API_KEY": "k"}), patch.object(data_layer, "read_json", return_value=raw), \
+                patch.dict(data_layer.cache, clear=True):
+            rows = {e["name"]: e for e in data_layer.genrank("cities")["entities"]}
+        self.assertEqual(rows["경주"]["evidence"], [{"model": "모델A", "position": 1, "text": "경주: 유적이 많은 역사 도시"},
+                                                  {"model": "모델B", "position": 1, "text": "경주는 3.5km 산책로가 있습니다."}])
+        self.assertEqual(rows["경주"]["answer_positions"], [1, 1])
+        self.assertEqual(rows["부산"]["evidence"], [])  # 여러 곳을 함께 말한 문장은 한 곳의 이유로 쓰지 않는다
+        self.assertEqual(rows["부산"]["reason_tags"], ["미식"])
+        self.assertEqual([s["model"] for s in rows["강릉"]["evidence"]], ["모델B"])  # 이름 없는 다음 줄은 붙이지 않는다
+        self.assertEqual(len(rows["강릉"]["evidence"][0]["text"]), data_layer.SNIPPET_MAX)
+
+    def test_api_key_header_is_not_forwarded_on_redirect(self):
+        with patch.object(data_layer, "urlopen", return_value=io.BytesIO(b"{}")) as opened:
+            data_layer.read_json("https://www.genrank.com/x", {"Authorization": "Bearer k"})
+        request = opened.call_args.args[0]
+        self.assertEqual((request.headers, request.unredirected_hdrs), ({}, {"Authorization": "Bearer k"}))
+
     def test_output_is_complete_and_relative(self):
         make_db(self.db, self.rows())
         out = self.dir / "docs"
@@ -85,6 +141,7 @@ class StaticBuild(unittest.TestCase):
             self.assertTrue((out / name).is_file(), a)
             self.assertEqual(v, hashlib.sha256((out / name).read_bytes()).hexdigest()[:12])
         boot = json.loads(re.search(r'id="boot"[^>]*>(.*?)</script>', text, re.S).group(1))
+        self.assertEqual(boot["weeklyBreaks"], [56, 100, 150, 200])  # 완성된 주 5개: 56, 105, 154, 203, 252
         for name in boot["files"].values():
             self.assertTrue((out / name).is_file(), name)
         days = json.loads(gzip.decompress((out / "visitors-2026.json.gz").read_bytes()))["days"]
@@ -114,7 +171,7 @@ class StaticBuild(unittest.TestCase):
             if f.suffix in (".html", ".js", ".css", ".json", ".txt"):
                 body = f.read_text(encoding="utf-8")
                 self.assertIsNone(re.search(r"serviceKey|API_KEY|[A-Z]:\\\\?Users|/home/|/workspace/", body), f.name)
-        print(f'기본 날짜 {m["defaultDate"]}, 규모 구간 {m["breaks"]}, 합계 {total:,} B',
+        print(f'기본 날짜 {m["defaultDate"]}, 규모 구간 {m["breaks"]}, 주간 {m["weeklyBreaks"]}, 합계 {total:,} B',
               {f.name: f.stat().st_size for f in sorted(out.iterdir())})
 
     def test_events_are_validated_and_joined_by_exact_name(self):
@@ -159,7 +216,7 @@ class StaticBuild(unittest.TestCase):
     def test_app_ids_exist_in_template(self):
         template = (HERE / "static" / "index.html").read_text(encoding="utf-8")
         app = (HERE / "static" / "app.js").read_text(encoding="utf-8")
-        used = set(re.findall(r"\$\('([\w-]+)'\)", app)) - {"now"}  # now는 달력이 만든다
+        used = set(re.findall(r"\$\('([\w-]+)'\)", app)) - {"now", "weekly-compare-chart"}  # app.js가 직접 만든다
         self.assertEqual(used - set(re.findall(r'id="([\w-]+)"', template)), set())
 
     def test_ai_matching_never_guesses(self):
